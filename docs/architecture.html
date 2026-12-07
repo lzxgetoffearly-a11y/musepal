@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MusePal 架构分工</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@600;700&family=Inter:wght@400;600&family=Noto+Sans+SC:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: friendly classroom explainer for a student seeing the project for the first time
+   IDEA: a transit map of one hummed tune travelling from the child's hands to the cloud and back
+   PICTURE: six numbered stops in a U-shaped route across three zones, coloured by who builds them
+   COLOUR and TYPE: deep green header, white body; teal/orange/blue for the three people; Inter Tight + Noto Sans SC
+   LAYOUT: one-line intro, big route map, step-by-step stops, who-does-what cards, glossary */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0e1513);--ink:light-dark(#14161a,#e6ece9);--mut:light-dark(#5b6470,#9aa7a1);--rule:light-dark(#dfe3e6,#26302d);
+--z:light-dark(#0b7d70,#3fc2b0);--s:light-dark(#c4621a,#f0954c);--m:light-dark(#2f5bc9,#7d9ef0);--card:light-dark(#f6f8f7,#141d1a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.65 Inter,"Noto Sans SC","PingFang SC",system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(5vw,16px)}
+.wrap{max-width:1180px;margin:0 auto}
+header.band{background:#00463c;color:#fff;padding-bottom:30px}
+h1{font:700 clamp(30px,4.4vw,48px)/1.08 "Inter Tight","Noto Sans SC",sans-serif;margin:0 0 12px;text-wrap:balance}
+header p{margin:0;max-width:60ch;color:#e6f5c8;font-size:17px}
+.legend{display:flex;flex-wrap:wrap;gap:10px 24px;margin-top:22px}
+.legend span{display:inline-flex;align-items:center;gap:8px;font-weight:600;color:#fff}
+.legend i{width:26px;height:10px;border-radius:5px;display:inline-block}
+.scroll{overflow-x:auto}
+figure{margin:0}
+figure svg{display:block;width:100%;min-width:860px;height:auto;color:var(--ink)}
+figcaption{color:var(--mut);font-size:14px;margin-top:10px}
+h2{font:700 clamp(22px,2.6vw,28px)/1.2 "Inter Tight","Noto Sans SC",sans-serif;margin:0 0 6px}
+.lead{color:var(--mut);margin:0 0 22px}
+.steps{list-style:none;margin:0;padding:0;display:grid;gap:14px}
+.steps li{display:grid;grid-template-columns:44px minmax(0,1fr);gap:14px;padding:16px 18px;background:var(--card);border:1px solid var(--rule);border-radius:12px}
+.num{width:44px;height:44px;border-radius:50%;background:var(--z);color:light-dark(#fff,#0e1513);display:grid;place-items:center;font:700 20px "Inter Tight",sans-serif}
+.steps b{font-size:17px}
+.steps p{margin:4px 0 0}
+.tech{color:var(--mut);font-size:14px}
+.people{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:18px}
+.person{border-radius:12px;border:1px solid var(--rule);border-top:6px solid var(--c);padding:18px 20px;background:var(--card)}
+.person h3{margin:0 0 2px;font-size:20px}
+.person .role{color:var(--mut);margin:0 0 10px;font-size:14px}
+.person ul{margin:0;padding-left:20px}
+.person .need{margin-top:12px;font-size:14px;border-top:1px dashed var(--rule);padding-top:10px}
+dl{display:grid;grid-template-columns:minmax(0,11em) minmax(0,1fr);gap:10px 22px;margin:0}
+dt{font-weight:700}dd{margin:0}
+.week{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr));gap:18px}
+.week div{background:var(--card);border:1px solid var(--rule);border-radius:12px;padding:16px 18px}
+.week b{display:block;margin-bottom:4px}
+@media(max-width:600px){dl{grid-template-columns:1fr;gap:2px}dd{margin-bottom:12px}}
+</style>
+</head>
+<body>
+<header class="band"><div class="wrap">
+<h1>MusePal：孩子哼一段，它还你一首歌</h1>
+<p>MusePal 是一个给小朋友玩的音乐小设备。孩子对着它哼一小段旋律，几秒钟后，它就把这段旋律变成一首完整的歌播放出来。下面这张图讲的就是这段哼唱一路“旅行”的过程，以及我们三个人各做哪一段。</p>
+<div class="legend">
+<span><i style="background:#3fc2b0"></i>Zhixiang：整条主线（板子 + 云端 + 测试）</span>
+<span><i style="background:#f0954c"></i>Shilin：外壳、灯光声音设计、音效</span>
+<span><i style="background:#7d9ef0"></i>Simiao：家长 App、报告和展示</span>
+</div>
+</div></header>
+
+<section class="band"><div class="wrap">
+<h2>一段哼唱的旅程</h2>
+<p class="lead">跟着 ① 到 ⑥ 的数字走：从孩子手里出发，到云端绕一圈，再回到孩子手里。</p>
+<div class="scroll"><figure>
+<svg viewBox="0 0 1180 560" role="img" aria-label="哼唱的旅程：孩子在板子上哼唱，录音通过 Wi-Fi 传到云端，云端转成音符、做安全检查、用 AI 生成整首歌，然后通知板子播放；家长用手机 App 查看。主线由 Zhixiang 负责，外壳和声音设计由 Shilin 负责，家长 App 和报告由 Simiao 负责。">
+<defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
+<g font-family="Inter,'Noto Sans SC','PingFang SC',sans-serif" fill="currentColor">
+
+<!-- zones -->
+<g fill="currentColor" fill-opacity=".035" stroke="currentColor" stroke-opacity=".22">
+<rect x="20" y="40" width="300" height="370" rx="16"/>
+<rect x="360" y="40" width="580" height="370" rx="16"/>
+<rect x="975" y="40" width="185" height="370" rx="16"/>
+</g>
+<g font-size="16" font-weight="700">
+<text x="40" y="70">孩子手里的板子</text>
+<text x="380" y="70">云端服务器（在 AWS 上）</text>
+<text x="995" y="70">家长的手机</text>
+</g>
+
+<!-- step boxes (Zhixiang) -->
+<g stroke="#2aa596" stroke-width="2" fill="#2aa596" fill-opacity=".13">
+<rect x="40" y="92" width="260" height="118" rx="12"/>
+<rect x="380" y="92" width="250" height="118" rx="12"/>
+<rect x="670" y="92" width="250" height="118" rx="12"/>
+<rect x="670" y="262" width="250" height="118" rx="12"/>
+<rect x="380" y="262" width="250" height="118" rx="12"/>
+<rect x="40" y="262" width="260" height="118" rx="12"/>
+</g>
+<g fill="#2aa596">
+<circle cx="68" cy="122" r="16"/><circle cx="408" cy="122" r="16"/><circle cx="698" cy="122" r="16"/>
+<circle cx="698" cy="292" r="16"/><circle cx="408" cy="292" r="16"/><circle cx="68" cy="292" r="16"/>
+</g>
+<g font-size="17" font-weight="700" fill="#fff" text-anchor="middle">
+<text x="68" y="128">1</text><text x="408" y="128">2</text><text x="698" y="128">3</text>
+<text x="698" y="298">4</text><text x="408" y="298">5</text><text x="68" y="298">6</text>
+</g>
+<g font-size="16" font-weight="700">
+<text x="94" y="128">按键，哼一段</text>
+<text x="434" y="128">收到录音</text>
+<text x="724" y="128">把哼唱变成音符</text>
+<text x="724" y="298">安全检查</text>
+<text x="434" y="298">AI 写出整首歌</text>
+<text x="94" y="298">播放新歌</text>
+</g>
+<g font-size="13" fill-opacity=".85">
+<text x="56" y="160">孩子按下按键对着板子哼，</text><text x="56" y="180">板子把声音录下来</text>
+<text x="396" y="160">服务器接住录音，</text><text x="396" y="180">记下“有一个新任务”</text>
+<text x="686" y="160">找出每个音有多高、</text><text x="686" y="180">唱了多久</text>
+<text x="686" y="330">确认内容适合小孩，</text><text x="686" y="350">不合格就重来</text>
+<text x="396" y="330">按这些音符生成完整的歌，</text><text x="396" y="350">存到云端</text>
+<text x="56" y="330">板子收到“歌好了”，</text><text x="56" y="350">下载后放给孩子听</text>
+</g>
+<g font-size="11.5" fill-opacity=".6">
+<text x="56" y="200">固件 · FreeRTOS · 麦克风</text>
+<text x="396" y="200">FastAPI · Docker · EC2</text>
+<text x="686" y="200">音高识别 pYIN</text>
+<text x="686" y="370">LangGraph · Llama Guard 3</text>
+<text x="396" y="370">GPU 渲染 · S3 存储</text>
+<text x="56" y="370">MQTT 消息 · 喇叭</text>
+</g>
+
+<!-- route arrows -->
+<g stroke="currentColor" stroke-width="2" fill="none" marker-end="url(#ar)">
+<line x1="300" y1="151" x2="376" y2="151"/>
+<line x1="630" y1="151" x2="666" y2="151"/>
+<line x1="795" y1="210" x2="795" y2="258"/>
+<line x1="670" y1="321" x2="634" y2="321"/>
+<line x1="380" y1="321" x2="304" y2="321"/>
+</g>
+<g font-size="12.5" font-weight="600" text-anchor="middle">
+<text x="340" y="140">Wi-Fi</text><text x="340" y="168" font-weight="400" fill-opacity=".75">上传</text>
+<text x="340" y="310">歌好了！</text><text x="340" y="340" font-weight="400" fill-opacity=".75">通知板子</text>
+</g>
+
+<!-- parent app (Simiao) -->
+<g stroke="#3a66d6" stroke-width="2" fill="#3a66d6" fill-opacity=".14">
+<rect x="990" y="190" width="155" height="130" rx="14"/>
+</g>
+<text x="1067" y="226" font-size="16" font-weight="700" text-anchor="middle">家长 App</text>
+<g font-size="13" text-anchor="middle" fill-opacity=".85">
+<text x="1067" y="254">看孩子做的歌</text><text x="1067" y="274">播放、分享</text><text x="1067" y="294">调音量等设置</text>
+</g>
+<g stroke="currentColor" stroke-width="2" fill="none" stroke-dasharray="6 4" marker-end="url(#ar)">
+<polyline points="505,262 505,236 955,236 955,255 986,255"/>
+</g>
+<text x="730" y="230" font-size="12.5" text-anchor="middle" fill-opacity=".8">App 向服务器要歌曲列表</text>
+
+<!-- bottom row -->
+<g stroke-width="2">
+<rect x="20" y="450" width="300" height="94" rx="12" stroke="#e07f33" fill="#e07f33" fill-opacity=".13"/>
+<rect x="360" y="450" width="580" height="94" rx="12" stroke="#2aa596" fill="#2aa596" fill-opacity=".13"/>
+<rect x="975" y="450" width="185" height="94" rx="12" stroke="#3a66d6" fill="#3a66d6" fill-opacity=".13"/>
+</g>
+<g font-size="15" font-weight="700">
+<text x="38" y="478">Shilin：让板子好看好玩</text>
+<text x="378" y="478">Zhixiang：给每一步打分</text>
+<text x="993" y="478">Simiao：讲给别人听</text>
+</g>
+<g font-size="12.5" fill-opacity=".85">
+<text x="38" y="502">外壳；每个键亮什么灯、响什么声；</text><text x="38" y="522">音效素材。设计好交给 Zhixiang 实现</text>
+<text x="378" y="502">识别准不准？安全检查有没有漏？从哼完到听到歌要几秒？断网会不会坏？</text><text x="378" y="522">这些测出来的数字，就是最后报告和简历里要讲的结果</text>
+<text x="993" y="502">报告、PPT、</text><text x="993" y="522">海报、演示视频</text>
+</g>
+<g stroke="currentColor" stroke-width="1.6" fill="none" stroke-dasharray="5 4" marker-end="url(#ar)">
+<line x1="170" y1="448" x2="170" y2="414"/>
+<line x1="650" y1="448" x2="650" y2="414"/>
+</g>
+<g font-size="12" fill-opacity=".7"><text x="178" y="436">设计交过去</text><text x="658" y="436">测量每一步</text></g>
+</g>
+</svg>
+<figcaption>青绿色的整条主线（①–⑥ 加上测试）都由 Zhixiang 做；橙色是 Shilin，蓝色是 Simiao。实线箭头是哼唱走的路线，虚线是“提供数据”或“交付设计”。</figcaption>
+</figure></div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>每一站在做什么</h2>
+<p class="lead">灰色小字是这一步用到的技术名词，不认识也没关系，页面最下面有解释。</p>
+<ol class="steps">
+<li><span class="num">1</span><div><b>按键，哼一段</b><p>孩子按住板子上的一个键，对着它哼几秒钟。板子上有两个小麦克风负责录音，16 个会发光的按键负责操作。</p><p class="tech">ESP32-S3 板子 · 固件 · FreeRTOS（让板子同时做几件事：读按键、录音、联网、亮灯）</p></div></li>
+<li><span class="num">2</span><div><b>收到录音</b><p>板子通过 Wi-Fi 把这段录音发到我们放在网上的服务器。服务器先收下来，编一个任务号，然后开始处理。</p><p class="tech">FastAPI（写服务器的 Python 工具）· Docker（把程序打包）· AWS EC2（租来的云服务器）· Caddy（负责安全的 HTTPS 连接）</p></div></li>
+<li><span class="num">3</span><div><b>把哼唱变成音符</b><p>电脑听不懂“哼”，所以先算出每个时刻的音有多高、每个音持续多久，变成一串音符，就像把哼唱写成简谱。</p><p class="tech">音高识别：我们会对比 FFT、YIN、pYIN、CREPE 四种方法，挑最准的一种</p></div></li>
+<li><span class="num">4</span><div><b>安全检查</b><p>因为用户是小孩，生成的歌词和内容必须合适。系统会先自动检查一遍，不合格就重新生成，最多试 3 次；还不行就直接不给，宁可不出歌也不出错。</p><p class="tech">LangGraph（安排检查流程）· Llama Guard 3（专门判断内容是否安全的 AI 模型）</p></div></li>
+<li><span class="num">5</span><div><b>AI 写出整首歌</b><p>以孩子哼的旋律为基础，AI 加上伴奏和编曲，生成一首完整的歌，保存到云端。这一步计算量很大，需要时才临时开一台带显卡的服务器。</p><p class="tech">g4dn（带 GPU 的云服务器）· S3（存音频文件）· SQLite（记录有哪些歌）</p></div></li>
+<li><span class="num">6</span><div><b>播放新歌</b><p>服务器给板子发一条消息：“你的歌好了，在这里下载”。板子下载后用喇叭播放。同时，家长在手机 App 里也能看到这首歌。</p><p class="tech">MQTT（服务器主动给设备发消息的方式）· AWS IoT Core（管理设备和消息）</p></div></li>
+</ol>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>三个人分别做什么</h2>
+<p class="lead">板子只有一块，在 Zhixiang 手上。另外两个人的工作都不需要板子，可以同时开工。</p>
+<div class="people">
+<div class="person" style="--c:var(--z)"><h3>Zhixiang</h3><p class="role">整条主线：图里的 ① 到 ⑥，加上测试</p>
+<ul><li>板子上的程序（录音、按键、联网、播放）</li><li>云端服务器和 AI 流程（② 到 ⑤）</li><li>测试：准确率、安全性、速度、稳定性</li><li>所有需要上板子的测试都由他来做</li></ul>
+<p class="need">第 1 周要先交出：给 Simiao 的“App 去哪拿数据”说明，给 Shilin 的音效格式和板子尺寸照片。</p></div>
+<div class="person" style="--c:var(--s)"><h3>Shilin</h3><p class="role">让设备好看、好玩</p>
+<ul><li>设计并制作外壳（按板子尺寸）</li><li>写一份“交互说明”：每个键按下去做什么、亮什么颜色、响什么声音</li><li>准备音效和示例音乐素材</li></ul>
+<p class="need">需要 Zhixiang 给：板子尺寸照片、音效文件格式。交出去：交互说明（第 1 周初稿）。</p></div>
+<div class="person" style="--c:var(--m)"><h3>Simiao</h3><p class="role">家长 App，以及把项目讲清楚</p>
+<ul><li>家长用的 App 或网页：查看、播放、分享孩子的歌</li><li>项目文档：怎么接线、怎么用</li><li>课程报告、PPT、海报、演示视频</li></ul>
+<p class="need">需要 Zhixiang 给：接口说明和一个先返回假数据的测试服务器，后端还没做好时也能先开发 App。</p></div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>第 1 周先把这几件事说定</h2>
+<p class="lead">只要这些约定先定下来，三个人就不用互相等。</p>
+<div class="week">
+<div><b>App 怎么拿数据</b>Zhixiang 写一页说明：App 向服务器要“歌曲列表”“某首歌”“修改设置”分别怎么请求，返回什么。再开一个返回假数据的服务器给 Simiao 用。</div>
+<div><b>音效做成什么样</b>WAV 格式、16 kHz、单声道；提示音不超过 1 秒，示例曲不超过 30 秒；只用可以免费使用的素材。</div>
+<div><b>按键和灯怎么设计</b>Shilin 交第一版交互说明。Zhixiang 拿不到也不用等，先用简单的默认效果，之后再换。</div>
+</div>
+</div></section>
+
+<section class="band" style="padding-top:0"><div class="wrap">
+<h2>名词小词典</h2>
+<p class="lead">图里和上面出现的技术词，一句话解释。</p>
+<dl>
+<dt>ESP32-S3 板子</dt><dd>一块手掌大的小电脑，带 Wi-Fi，是 MusePal 的“大脑”。</dd>
+<dt>固件</dt><dd>烧进板子里运行的程序。</dd>
+<dt>FreeRTOS</dt><dd>让小板子能“同时”做好几件事（读按键、录音、联网、亮灯）的系统。</dd>
+<dt>云端 / 服务器</dt><dd>放在网上、一直开着的电脑，负责板子算不动的重活。</dd>
+<dt>AWS（EC2、S3、IoT Core）</dt><dd>亚马逊的云服务：EC2 是租来的电脑，S3 是网盘，IoT Core 负责和设备收发消息。</dd>
+<dt>API / 接口</dt><dd>两个程序之间约好的“点菜方式”：App 说要什么，服务器按约定返回什么。</dd>
+<dt>MQTT</dt><dd>一种很省电的消息方式，服务器可以随时主动通知板子。</dd>
+<dt>音高识别（pYIN 等）</dt><dd>从声音里算出“现在唱的是哪个音”的方法。</dd>
+<dt>Llama Guard 3</dt><dd>一个专门判断内容是否安全的 AI 模型，这里用来把关，确保内容适合儿童。</dd>
+<dt>GPU（g4dn）</dt><dd>带显卡的电脑，生成音乐这种大计算靠它，用的时候才开，省钱。</dd>
+</dl>
+</div></section>
+</body>
+</html>

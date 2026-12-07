@@ -1,0 +1,28 @@
+name: ci
+on: [push, pull_request]
+permissions:
+  contents: read            # CI only reads the repo; it never sees real secrets
+jobs:
+  cloud:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: cloud } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: sudo apt-get install -y libsndfile1
+      - run: pip install -r requirements.txt pytest
+      - run: python -m pytest -q tests
+  firmware:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: firmware } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: pip install platformio
+      # placeholder secrets/certs so the firmware compiles; real ones never leave the dev's machine
+      - run: |
+          cp include/secrets.example.h include/secrets.h
+          printf '#pragma once\nstatic const char AWS_ROOT_CA[]="";\nstatic const char DEVICE_CERT[]="";\nstatic const char DEVICE_KEY[]="";\n#define IOT_ENDPOINT ""\n' > include/certs.h
+      - run: pio run

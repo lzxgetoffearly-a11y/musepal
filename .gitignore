@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pio/
+.DS_Store
+.env
+secrets.h
+firmware/certs/
+firmware/include/certs.h
+# real deploy settings (templates: *.env.example)
+deploy/deploy.env
+deploy/musepal.env
+# local-only infra notes (real AWS ids)
+docs/infra.local.md
+# generated / personal data: songs, server data, voice recordings
+cloud/out/
+cloud/data/
+cloud/hums/
+*.pem
+*.key

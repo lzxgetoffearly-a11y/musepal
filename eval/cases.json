@@ -1,0 +1,4 @@
+[
+  {"file": "cloud/tests/fake_hum.wav", "ref": "twinkle", "note": "synthetic hum: drift + vibrato"},
+  {"file": "cloud/hums/xiaoxingxing.wav", "ref": "twinkle", "note": "Austin, real hum"}
+]

@@ -1,0 +1,42 @@
+MusePal hardware self-test v1.0
+SELFTEST START
+[1/10] Board PASS ESP32-S3, flash 4096 KB, PSRAM 2045 KB
+[2/10] I2C scan PASS found: 0x2E 0x36 0x6A
+[3/10] NeoTrellis LEDs PASS
+[4/10] NeoTrellis keys ...
+   SKIP  (30019 ms)  0/16 keys (no input)
+
+[5/10] Rotary encoder ...
+   >> Turn the knob both ways and press it. 20 s. Type 's' to skip.
+   SKIP  (20011 ms)  addr 0x36, turned +0 / -0, press no (no input)
+
+[6/10] IMU LSM6DSOX ...
+   >> Shake the board. 10 s. Type 's' to skip.
+   SKIP  (10202 ms)  at rest 10.0 m/s2 (want ~9.8), shake peak 10.0 m/s2 (want >20)
+
+[7/10] Microphones ...
+   PASS  (582 ms)  slot0 -60 dBFS ok, slot1 -59 dBFS ok
+
+[8/10] Speaker -> mic loopback ...
+   >> You should hear a 1 kHz beep now.
+   PASS  (1161 ms)  1 kHz vs background: slot0 x140907, slot1 x161769 (want > x10)
+
+[9/10] Battery ...
+   SKIP  (0 ms)  encoder is at 0x36, same as the gauge: solder the encoder A0 jumper
+
+[10/10] Wi-Fi ...
+   PASS  (2634 ms)  9 networks, strongest: eduroam (-62 dBm)
+
+================ MusePal self-test summary ================
+  1  Board (CPU, flash, PSRAM)  PASS  ESP32-S3, flash 4096 KB, PSRAM 2045 KB
+  2  I2C scan                   PASS  found: 0x2E 0x36 0x6A
+  3  NeoTrellis LEDs            PASS  watch: all 16 keys should light red, green, blue, white
+  4  NeoTrellis keys            SKIP  0/16 keys (no input)
+  5  Rotary encoder             SKIP  addr 0x36, turned +0 / -0, press no (no input)
+  6  IMU LSM6DSOX               SKIP  at rest 10.0 m/s2 (want ~9.8), shake peak 10.0 m/s2 (want >20)
+  7  Microphones                PASS  slot0 -60 dBFS ok, slot1 -59 dBFS ok
+  8  Speaker -> mic loopback    PASS  1 kHz vs background: slot0 x140907, slot1 x161769 (want > x10)
+  9  Battery                    SKIP  encoder is at 0x36, same as the gauge: solder the encoder A0 jumper
+ 10  Wi-Fi                      PASS  9 networks, strongest: eduroam (-62 dBm)
+============ 6 PASS, 0 FAIL, 4 SKIP ============
+SELFTEST DONE

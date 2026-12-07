@@ -1,0 +1,11 @@
+# Each path's owner must approve PRs that change it (needs branch protection with
+# "Require review from Code Owners" turned on in Settings → Branches).
+*                 @lzxgetoffearly-a11y
+/firmware/        @lzxgetoffearly-a11y
+/selftest/        @lzxgetoffearly-a11y
+/cloud/           @lzxgetoffearly-a11y
+/deploy/          @lzxgetoffearly-a11y
+/.github/         @lzxgetoffearly-a11y
+# Teammates' areas (GitHub handles to be confirmed):
+/app/             @lzxgetoffearly-a11y
+/hardware/        @lzxgetoffearly-a11y

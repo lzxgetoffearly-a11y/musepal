@@ -1,0 +1,15 @@
+# HTTPS for MUSEPAL_DOMAIN (certificate is automatic once DNS points here), plain HTTP on :80.
+# MUSEPAL_DOMAIN comes from /etc/musepal/musepal.env via the caddy override that deploy.sh installs.
+{$MUSEPAL_DOMAIN:localhost} {
+	request_body {
+		max_size 3MB
+	}
+	reverse_proxy 127.0.0.1:8000
+}
+
+:80 {
+	request_body {
+		max_size 3MB
+	}
+	reverse_proxy 127.0.0.1:8000
+}

@@ -1,0 +1,54 @@
+[
+  {
+    "file": "cloud/tests/fake_hum.wav",
+    "method": "v1",
+    "key": "A Major",
+    "notes": "A3 A3 E4 E4 F#4 F#4 E4 D4 D4 C#4 D4 B3 B3 A3",
+    "note_f1": 0.929,
+    "notes_detected": 14,
+    "notes_reference": 14,
+    "note_acc": 0.929,
+    "contour_acc": 0.923,
+    "contour_f1": 0.923,
+    "count_err": 0.0
+  },
+  {
+    "file": "cloud/tests/fake_hum.wav",
+    "method": "v2",
+    "key": "A Major",
+    "notes": "A3 A3 E4 E4 F#4 F#4 E4 D4 D4 C#4 C#4 B3 B3 A3",
+    "note_f1": 1.0,
+    "notes_detected": 14,
+    "notes_reference": 14,
+    "note_acc": 1.0,
+    "contour_acc": 1.0,
+    "contour_f1": 1.0,
+    "count_err": 0.0
+  },
+  {
+    "file": "cloud/hums/xiaoxingxing.wav",
+    "method": "v1",
+    "key": "A# Major",
+    "notes": "A#2 A#2 D#3 F3 F3 F3 D3 F2 C3 C3 A#2 C3 A#2 A#2 A2 A2 G2",
+    "note_f1": 0.581,
+    "notes_detected": 17,
+    "notes_reference": 14,
+    "note_acc": 0.643,
+    "contour_acc": 0.923,
+    "contour_f1": 0.828,
+    "count_err": 0.214
+  },
+  {
+    "file": "cloud/hums/xiaoxingxing.wav",
+    "method": "v2",
+    "key": "A# Major",
+    "notes": "A#2 A#2 D#3 F3 F3 D3 C3 D3 A#2 A#2 A#2 A2 G2",
+    "note_f1": 0.519,
+    "notes_detected": 13,
+    "notes_reference": 14,
+    "note_acc": 0.5,
+    "contour_acc": 0.769,
+    "contour_f1": 0.8,
+    "count_err": 0.071
+  }
+]
