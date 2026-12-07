@@ -18,6 +18,7 @@ cloud/
   mock_server/app.py      fake server with the SAME pydantic models (server imports them from here)
   make_song.py            CLI: run the pipeline on one file
   tests/                  pytest; tests/fake_hum.wav is a synthetic hum you can always use
+app/web/                  parent web app (static files, served by both servers at /app/)
 eval/                     transcription benchmark (python eval/run_eval.py)
 docs/API.md               HTTP + MQTT contract (Chinese). docs/openapi.json is generated from server/app.py
 deploy/                   deploy scripts — only Zhixiang runs these
@@ -132,17 +133,34 @@ Implement `cloud/musepal/safety.py`:
    - A pipeline test with a mocked ASR returning a bad transcript ends in `unsafe_output` after one retry.
    - `docs/SAFETY.md` is a one-page design summary.
    - The `pipeline.py` edits are limited to the two hook calls, to avoid conflicts with T1/T2. T1/T2 merges first; rebase onto it.
+- `mock_server/app.py` is touched by both T2 (`vocals`) and T4 (jobs list): keep PRs small.
 
-### T4 — final deliverables (docs only)
+### T4 — parent web app (owner: Simiao, REQUIRED)
 
-- Simiao: `docs/final/report.pdf` and `docs/final/slides.pdf`.
-- Shilin: `docs/final/speech.md`, plus a demo video script.
+- **Location:** static files in `app/web/`. Both `server/app.py` and `mock_server/app.py` already mount this folder at `/app/` (same origin as the API, so no CORS). Open `http://localhost:8000/app/` after starting either server. `deploy/deploy.sh` ships `app/web` too.
+- **Tech:** plain HTML/CSS/JS, or any framework whose **built output** is committed into `app/web/`. Mobile-first. No server-side code outside `cloud/`.
+- **Auth:** the parent pastes the App token once; keep it in `localStorage`; send it as the `X-App-Token` header. Never hard-code a token. On 401, show "token wrong" and ask again. The local servers with no tokens configured accept requests without a token.
+- **P0 screens:**
+  - **Song list:** `GET /v1/songs` → `{"items":[...]}`, newest first.
+  - **Playback:** `GET /v1/songs/{id}/audio?format=mp3`. `<audio src>` cannot send headers, so `fetch` with the header, then `URL.createObjectURL(blob)`.
+  - **Device status:** `GET /v1/devices/{device_id}` → `.reported` (fw, battery, rssi, online). The default device id is `musepal-001`; make it configurable.
+  - **Settings:** `PATCH /v1/devices/{device_id}` with only the changed fields: `volume` 0–100 and `mode` (`play` | `hum` | `sleep`). Add the `vocals` toggle once T2 lands; hide it if the field is absent.
+- **P1:**
+  - **Job progress:** add `GET /v1/devices/{device_id}/jobs?limit=10` to both servers (models in `mock_server/app.py`, `v1` auth), returning recent jobs with status, progress and stage.
+  - **Song detail:** add optional fields to `Song` (`lyrics`, `key`, `bpm`, `safety`) from the meta JSON the real server already writes.
+  - Update `docs/API.md` and `docs/openapi.json`, and add tests.
+- **Acceptance:** everything works against the mock server and the local real server; the pytest file `tests/test_web.py` still passes; new endpoints have tests.
+
+### T5 — final deliverables (docs only)
+
+- Shilin is the lead writer: `docs/final/report.pdf`, `docs/final/slides.pdf`, `docs/final/speech.md`, and the demo video script (hum → LEDs → board plays → the song appears in the parent web app).
+- Simiao writes the safety and parent-app sections. Zhixiang writes the hardware and cloud sections.
 - Sources: `README.md`, `docs/architecture.html`, `docs/API.md`, `docs/WORKLOG.md`, `eval/results.json`, `docs/SAFETY.md`, `docs/final/listening_tests.md`. Timing and cost numbers come from Zhixiang.
 
-Out of scope now: 3D-printed enclosure. Parent web app (`app/`) is optional and only after T1–T4.
+Out of scope now: the 3D-printed enclosure.
 
 ## 6. Things you will NOT find in the repo (ask the human, who asks Zhixiang privately)
 
-- The production server URL/IP, `X-App-Token`, device token, AWS credentials, IoT endpoint and fal key. None are needed for T1–T4; everything runs locally.
+- The production server URL/IP, `X-App-Token`, device token, AWS credentials, IoT endpoint and fal key. None are needed for T1–T5 development; everything runs locally. The parent app gets the real URL and App token from Zhixiang only for the final on-server test.
 - Real board hum recordings. Use `cloud/tests/fake_hum.wav`, or have the human record one and convert it: `ffmpeg -i in.m4a -ac 1 -ar 16000 cloud/hums/x.wav`.
 - Server access and deployment. After merge, Zhixiang runs `deploy/deploy.sh` and tests on the board.

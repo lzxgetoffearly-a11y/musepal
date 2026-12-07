@@ -230,3 +230,9 @@
 - 重写 docs/TEAM.md（给人看）：Shilin = ①②+演讲稿/视频；Simiao = ③+报告/PPT；网页降为可选。加了"开工前检查清单"：不需要 AWS 和板子，本地能跑完整服务器（无令牌时不认证、不连 AWS），fal key 自己注册或私下要。
 - 新建根目录 AGENTS.md（给 Codex/Claude 看）：目录、命令、硬规则、fal 参数、T1~T4 的具体改法和验收测试。
 - 核对过：pytest 4 通过；make_song --generator fake 能跑；固件 settings 只读 volume/mode，加 vocals 字段不影响；job_failed 固件已处理。
+
+## 19:00 家长端网页改为必须做
+- 分工调整：Simiao = 安全防护 + 家长端网页（都是 P0）；Shilin = 音质/人声 + 期末报告/PPT/演讲稿/视频（主笔，每人写自己那节）。
+- 提前扫掉一个卡点：服务器没开 CORS，浏览器直接调接口会被拦。改成两个服务器都把 `app/web/` 挂在 `/app/`（同源），deploy.sh 也打包 app/web；加了占位页和 tests/test_web.py（6 个测试全过）。
+- 文档里写明：`<audio>` 带不了令牌请求头，要 fetch→blob 播放；进度条需要新加 `GET /v1/devices/{id}/jobs`。
+- 本地提交，未推送、未部署。

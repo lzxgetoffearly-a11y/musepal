@@ -8,7 +8,7 @@ HOST=$DEPLOY_HOST
 KEY=${DEPLOY_KEY/#\~/$HOME}
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new"
 tar czf /tmp/musepal-code.tgz --exclude='.venv' --exclude='.env' --exclude='out' --exclude='data' \
-  --exclude='__pycache__' --exclude='hums' --exclude='*.env' cloud/musepal cloud/server cloud/mock_server cloud/requirements.txt deploy
+  --exclude='__pycache__' --exclude='hums' --exclude='*.env' cloud/musepal cloud/server cloud/mock_server cloud/requirements.txt deploy app/web
 scp -i $KEY /tmp/musepal-code.tgz deploy/musepal.env $HOST:/tmp/
 $SSH $HOST 'set -e
   test -f /var/lib/cloud/instance/musepal-ready || { echo "first-boot setup still running"; exit 1; }

@@ -13,16 +13,15 @@
 | 1 | **音质怪** | 电子音很重、鼓点奇怪、声音不自然 | Shilin |
 | 2 | **默认没有人声** | 大多数时候只有伴奏，没人唱。要求：**默认一定有人唱**，只有家长明确说"不要人声"才出纯音乐 | Shilin |
 | 3 | **没有儿童内容防护** | 歌词、风格、AI 唱出来的内容都没有安全检查 | Simiao |
-| 4 | 期末报告 + PPT | 还没开始 | Simiao（主笔），大家给材料 |
-| 5 | 期末演讲稿 + 演示视频 | 还没开始 | Shilin（主笔），大家给材料 |
+| 4 | **家长端网页（必须做）** | 只有一个占位页（`app/web/index.html`） | Simiao |
+| 5 | 期末报告 + PPT + 演讲稿 + 演示视频 | 还没开始 | Shilin（主笔），每人写自己那部分 |
 | — | 3D 打印外壳 | **这次不要求**，先不做 | — |
-| — | 家长端网页 | 降为可选，1~5 做完有时间再做 | Simiao（可选） |
 
 Zhixiang（Austin）：板子固件、AWS 服务器、部署上线、发密钥、审核合并大家的代码。**所有上线到真服务器的操作只由 Zhixiang 做**。
 
 ---
 
-## Shilin：问题 1 + 2（让歌好听、默认有人唱）+ 演讲稿
+## Shilin：问题 1 + 2（让歌好听、默认有人唱）+ 期末材料
 
 这两件事都在"生成那一步"，所以给同一个人，避免两个人改同一段代码。
 
@@ -44,13 +43,14 @@ Zhixiang（Austin）：板子固件、AWS 服务器、部署上线、发密钥�
 | P0 | **默认有人声**：歌词、风格文字、参数组合调到"每次都有人唱"。加一个设置 `vocals`（默认 `true`），家长设成 `false` 才出纯音乐 | 同一段哼唱连生 5 次，5 次都有清楚的中文人声；`vocals=false` 时没有人声 |
 | P0 | 调参找最好听的一组：`cover_strength`、风格文字、要不要传 BPM、`num_inference_steps`、`guidance_scale` | 一张对比表 + 盲听打分（找 3 个以上的人，1~5 分：好听度 / 像不像哼的歌 / 人声清不清楚 / 电子味），选出默认组合 |
 | P1 | 把最终参数写成默认值，提 PR | Zhixiang 部署后在板子上实测 |
-| P1 | **期末演讲稿**（按时间分段，谁讲哪段）+ **演示视频**脚本与拍摄（哼 → 灯 → 播放） | 稿子放 `docs/final/speech.md`，视频放网盘 |
+| P1 | **期末报告 + PPT**（主笔，材料来源见下面"期末材料"表；Simiao 写安全和网页两节，Zhixiang 写硬件和云两节） | `docs/final/report.pdf`、`docs/final/slides.pdf` |
+| P1 | **演讲稿**（按时间分段，谁讲哪段）+ **演示视频**（哼 → 灯 → 播放 → 家长网页上出现这首歌） | 稿子 `docs/final/speech.md`，视频放网盘 |
 
 听感评分表放 `docs/final/listening_tests.md`。**录音文件不要提交到 GitHub**（涉及个人声音），放共享网盘。
 
 ---
 
-## Simiao：问题 3（儿童内容防护）+ 报告 + PPT
+## Simiao：问题 3（儿童内容防护）+ 家长端网页
 
 ### 1. 防护要做到的几层
 
@@ -65,7 +65,24 @@ Zhixiang（Austin）：板子固件、AWS 服务器、部署上线、发密钥�
 
 **怎么算做完**：`cloud/tests/test_safety.py` 至少 20 个用例（正常歌词通过、各种违规写法被拦）都通过；用一段故意包含违禁词的歌词跑一次，能被拦下；写一页 `docs/SAFETY.md` 说明设计（报告里直接能用）。
 
-### 2. 期末报告 + PPT
+### 2. 家长端网页（必须做，P0）
+
+手机浏览器打开就能用，不用装 App。**网页文件放 `app/web/`，服务器会自动把它挂在 `/app/` 下**（和接口同一个地址，所以浏览器不会有跨域问题，这一步 Zhixiang 已经做好了）。本地打开：先起服务器，再访问 `http://localhost:8000/app/`。
+
+| 优先级 | 页面 / 功能 | 用到的接口 |
+|---|---|---|
+| P0 | 登录：家长输入 App 令牌，存在浏览器 `localStorage`，**不写进代码** | 每个请求带 `X-App-Token` |
+| P0 | 歌单：标题、时间、时长，点了能播放 | `GET /v1/songs`；播放用 `GET /v1/songs/{id}/audio?format=mp3`（`<audio>` 标签带不了请求头，要先用 `fetch` 带令牌拿到音频，再转成 blob 播放） |
+| P0 | 设备状态：在线、电量、信号、固件版本 | `GET /v1/devices/{id}` 的 `reported` |
+| P0 | 设置：音量滑块、模式、**人声开关**（Shilin 加好 `vocals` 字段后接上） | `PATCH /v1/devices/{id}` |
+| P1 | 正在生成的进度条 | 需要新加一个接口 `GET /v1/devices/{id}/jobs`（列出最近的任务），你自己加，两个服务器都要加 |
+| P1 | 歌曲详情：歌词、调、速度、安全检查结果 | 需要在歌曲接口里加可选字段（歌词等已经存在服务器的歌曲信息里） |
+
+**怎么算做完**：手机浏览器能打开；没令牌时提示输入，令牌错时提示"令牌不对"；能放歌、能改音量和人声开关；先用假数据服务器全部跑通，再由 Zhixiang 部署到真服务器测。
+
+### 3. 期末材料
+
+报告里"安全"和"家长端"两节归你写（`docs/SAFETY.md` 可以直接用），交给 Shilin 汇总。
 
 | 内容 | 材料从哪来 |
 |---|---|
@@ -74,15 +91,9 @@ Zhixiang（Austin）：板子固件、AWS 服务器、部署上线、发密钥�
 | 硬件（ESP32-S3、麦克风、喇叭、灯、旋钮） | `firmware/include/pins.h`、Zhixiang |
 | 云端流程与接口 | `docs/API.md` |
 | 算法（扒谱、生成） | `docs/WORKLOG.md`、`eval/results.json` |
-| 安全与隐私 | 你自己写的 `docs/SAFETY.md` + README 的"安全与权限隔离" |
-| 评测：耗时、准确率、听感评分 | 服务器日志里的耗时（找 Zhixiang）、Shilin 的评分表 |
+| 安全与隐私 | `docs/SAFETY.md` + README 的"安全与权限隔离" |
+| 评测：耗时、准确率、听感评分 | 耗时找 Zhixiang、`docs/final/listening_tests.md` |
 | 成本 | 找 Zhixiang（AWS + fal 账单） |
-
-交付：`docs/final/report.pdf`、`docs/final/slides.pdf`（源文件放网盘）。
-
-### 3. 可选：家长端网页
-
-1~5 都做完再做。接口见 `docs/API.md`，先接本地假数据服务器。
 
 ---
 
@@ -100,12 +111,12 @@ Zhixiang（Austin）：板子固件、AWS 服务器、部署上线、发密钥�
 | 在自己电脑上跑完整服务器 | `cd cloud && .venv/bin/uvicorn server.app:app --port 8000`；本地不设令牌时不用认证，歌存在 `cloud/data/`，不连 AWS | 打开 `http://localhost:8000/docs` 能直接试所有接口 |
 | 测试用的哼唱 | 仓库里有 `cloud/tests/fake_hum.wav`（合成的）；自己用手机录，再转成 WAV：`ffmpeg -i in.m4a -ac 1 -ar 16000 out.wav`，放 `cloud/hums/`（不会被提交） | 想用板子录的真实哼唱，找 Zhixiang 私下要 |
 | 真钢琴音色（Shilin） | Mac：`brew install fluid-synth`，音色库自己下载一个 General MIDI 的 `.sf2`（比如 FluidR3_GM），路径用环境变量 `MUSEPAL_SF2` 指定。服务器上 Zhixiang 已经装好：`/usr/share/sounds/sf2/FluidR3_GM.sf2` | 代码必须在找不到音色库时自动退回正弦波 |
-| 真服务器地址和 App 令牌 | **只有做网页时才需要**，找 Zhixiang 私下要（不写进仓库） | 设备令牌和 AWS 密钥不会发给你们，也用不到 |
+| 真服务器地址和 App 令牌 | 只有网页上真服务器测试时才需要，找 Zhixiang 私下要（不写进仓库）。开发阶段用本地服务器，不需要令牌 | 设备令牌和 AWS 密钥不会发给你们，也用不到 |
 | 在板子上听效果 | PR 合并后 Zhixiang 部署，在板子上录给你们听 | — |
 
 ### 规则
 
 1. 每个任务开一个分支，提 Pull Request，Zhixiang 审核后合并。CI（GitHub Actions）会自动跑测试和编译固件，有红叉先修。
 2. **不提交**：任何密钥（`.env`、`secrets.h`、证书）、录音、服务器 IP。
-3. `cloud/musepal/pipeline.py` 两人都会改：Shilin 改生成参数，Simiao 只在里面加两处安全检查调用。PR 尽量小，先合 Shilin 的。
+3. `cloud/musepal/pipeline.py` 两人都会改：Shilin 改生成参数，Simiao 只在里面加两处安全检查调用。`cloud/mock_server/app.py` 也是两人都会改（Shilin 加 `vocals`，Simiao 加任务列表接口）。PR 尽量小，先合 Shilin 的。
 4. 有问题在群里 @Zhixiang；接口以 `docs/API.md` 和 `http://localhost:8000/docs` 为准。

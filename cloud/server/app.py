@@ -404,3 +404,10 @@ def put_reported(device_id: str, body: DeviceReported):
     d.reported = body
     _save_device(d)
     return d
+
+
+# Parent web app (app/web) is served from the same origin at /app/, so the browser needs no CORS.
+_WEB = CLOUD.parent / "app" / "web"
+if _WEB.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/app", StaticFiles(directory=_WEB, html=True), name="web")

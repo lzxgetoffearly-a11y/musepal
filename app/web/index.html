@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="zh"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MusePal 家长端</title></head>
+<body>
+<h1>MusePal 家长端</h1>
+<p>占位页面：Simiao 在 <code>app/web/</code> 里实现。服务器会把这个目录挂在 <code>/app/</code> 下（和 API 同源，不需要 CORS）。</p>
+<script>
+// 示例：同源调用 API。令牌由家长在页面里输入，存在 localStorage，绝不写进代码。
+const token = localStorage.getItem("musepal_app_token") || "";
+fetch("/v1/songs", {headers: token ? {"X-App-Token": token} : {}})
+  .then(r => r.json()).then(j => console.log("songs", j)).catch(console.error);
+</script>
+</body></html>

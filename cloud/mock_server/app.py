@@ -12,6 +12,7 @@ Docs: http://localhost:8000/docs
 from __future__ import annotations
 
 import io
+from pathlib import Path
 import math
 import struct
 import time
@@ -274,3 +275,10 @@ def _seed() -> None:
 
 
 _seed()
+
+
+# Parent web app (app/web) is served from the same origin at /app/, so the browser needs no CORS.
+_WEB = Path(__file__).resolve().parent.parent.parent / "app" / "web"
+if _WEB.is_dir():
+    from fastapi.staticfiles import StaticFiles
+    app.mount("/app", StaticFiles(directory=_WEB, html=True), name="web")
