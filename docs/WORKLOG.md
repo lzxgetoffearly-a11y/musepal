@@ -212,3 +212,21 @@
 - 部署时 Caddy 因空的 MUSEPAL_DOMAIN 起不来，约 1 分钟后修复（改为注释掉）。
 - 新增：README、docs/TEAM.md（分工）、docs/API.md v1.0、openapi.json 重新生成、CI（编译固件+跑测试）、CODEOWNERS、app/ 与 hardware/ 目录。
 - 没做：App 令牌写入 SSM 被自动权限拦截，需 Austin 自己运行一条命令。
+
+## 18:40 降电子感：再做 3 个对比版
+- 原因分析：送给 ACE-Step 的“干净旋律”是我们用正弦波合成的音（render.py `_tone`，像电子琴），cover_strength 越高，生成结果越贴原音频的音色，所以电子味重。
+- 新版本（同一段哼唱 board_hum4，seed=7，风格加了 "smooth, no synth, no electronic"）：
+  - 人声_强度0.3.mp3、人声_强度0.2.mp3
+  - 人声_强度0.3_柔和旋律.mp3：旋律改成连音、慢起音、带一点颤音（像人哼），强度 0.3
+- 放在 ~/Desktop/MusePal歌曲/人声测试/，等 Austin 选。还没改默认值、没部署。
+
+## 18:45 真钢琴旋律对比
+- 服务器装了 fluidsynth + fluid-soundfont-gm（Ubuntu 官方源，FluidR3_GM 钢琴音色）。旋律先写 MIDI，再用真钢琴采样渲染，替代正弦波合成。
+- 新出 3 版（board_hum4，seed=7，原声风格+no synth）：真钢琴_强度0.8、真钢琴_强度0.6、原旋律_强度0.35；另附 参考_真钢琴旋律输入.wav（送给 AI 的输入）。
+- 只是测试脚本（/tmp/vox/vox3.py），代码默认值还没改、没部署。
+
+## 18:55 重写分工文档
+- Austin 提出三个问题：①音质电子味重、鼓点怪 ②默认没人声（要求默认有人声，明确说不要才纯音乐）③没有儿童内容防护；外加期末报告/PPT/演讲稿；3D 外壳本次不要求。
+- 重写 docs/TEAM.md（给人看）：Shilin = ①②+演讲稿/视频；Simiao = ③+报告/PPT；网页降为可选。加了"开工前检查清单"：不需要 AWS 和板子，本地能跑完整服务器（无令牌时不认证、不连 AWS），fal key 自己注册或私下要。
+- 新建根目录 AGENTS.md（给 Codex/Claude 看）：目录、命令、硬规则、fal 参数、T1~T4 的具体改法和验收测试。
+- 核对过：pytest 4 通过；make_song --generator fake 能跑；固件 settings 只读 volume/mode，加 vocals 字段不影响；job_failed 固件已处理。
