@@ -69,6 +69,9 @@ class Job(BaseModel):
     song_id: Optional[str] = Field(None, description="Set when status is done")
     error: Optional[str] = Field(None, description="Set when status is failed")
     created_at: datetime
+    stage: Optional[str] = Field(None, description="transcribe | render | generate | fal_queue | generating | "
+                                                  "encode | done | failed. fal_queue = waiting in the AI provider's line")
+    preview_song_id: Optional[str] = Field(None, description="Quick no-AI version, sent when the AI takes > ~30 s")
 
 
 class Song(BaseModel):
@@ -78,6 +81,8 @@ class Song(BaseModel):
     duration_s: float
     url: str = Field(..., description="WAV, 16 kHz, mono, 16-bit")
     created_at: datetime
+    kind: str = Field("full", description="full = AI song; quick = instant piano version sent while the AI is slow")
+    job_id: Optional[str] = None
 
 
 class SongList(BaseModel):

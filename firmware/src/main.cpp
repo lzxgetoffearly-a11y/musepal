@@ -1,9 +1,12 @@
-// MusePal device firmware v0.1
+// MusePal device firmware v0.3
 //
 //   hold the knob  -> record a hum (red keys, max 12 s)
-//   let go         -> upload to the server (yellow), poll until the song is ready
-//   song ready     -> stream it to the speaker (green)
+//   let go         -> upload to the server (yellow spinner; purple = waiting in the AI provider's queue)
+//   song ready     -> chime + two white flashes, then play (green = AI song, cyan = quick no-AI version)
+//   short press    -> replay the last song
 //   turn the knob  -> volume (any time)
+//
+// If the AI is slow (> ~30 s) the server first sends a quick piano version, then the full AI song.
 //
 // Server API: docs/API.md. Settings: include/secrets.h (copy from secrets.example.h).
 
@@ -23,12 +26,13 @@
 #define HAVE_IOT 1
 #endif
 
-#define FW_VERSION "0.2.0"
+#define FW_VERSION "0.3.0"
 
 static const i2s_port_t I2S_SPK = I2S_NUM_0;
 static const i2s_port_t I2S_MIC = I2S_NUM_1;
 static const int MAX_REC_S = 12;
 static const int MIN_REC_MS = 1500;
+static const int SHORT_PRESS_MS = 400;  // released sooner = replay, held longer = record
 
 Adafruit_NeoTrellis trellis;
 Adafruit_seesaw encoder;
@@ -59,7 +63,8 @@ static void levelBar(float level01, uint32_t c) {  // recording meter: rows ligh
   for (int i = 0; i < 16; i++) trellis.pixels.setPixelColor(i, i < n ? c : (c >> 3) & 0x1F1F1F);
   trellis.pixels.show();
 }
-static const uint32_t IDLE = 0x000010, REC = 0xA00000, WAIT = 0x302000, PLAY = 0x003000, ERR = 0x400000;
+static const uint32_t IDLE = 0x000010, REC = 0xA00000, WAIT = 0x302000, QUEUE = 0x200030, PLAY = 0x003000,
+                      QUICK = 0x002828, ERR = 0x400000, FLASH = 0x606060;
 
 // ---------------------------------------------------------------- audio
 static bool i2sInit() {
@@ -120,6 +125,34 @@ static void beep(float freq, int ms) {
   i2s_zero_dma_buffer(I2S_SPK);
 }
 static void beepError() { beep(220, 250); beep(165, 400); }
+
+// "Song is here": two white flashes and a ding-dong at a fixed level (heard even if the knob is turned down).
+static void announce() {
+  const int16_t amp = 2400;
+  for (int k = 0; k < 2; k++) {
+    fill(FLASH);
+    float freq = k == 0 ? 1319.0f : 988.0f;
+    int ms = k == 0 ? 160 : 260;
+    const int frames = 256;
+    int16_t buf[frames * 2];
+    float ph = 0, step = 2.0f * PI * freq / SAMPLE_RATE;
+    int total = SAMPLE_RATE * ms / 1000;
+    for (int done = 0; done < total; done += frames) {
+      for (int i = 0; i < frames; i++) {
+        float env = 1.0f - (float)(done + i) / total;  // bell-like decay
+        int16_t v = (int16_t)(amp * env * sinf(ph));
+        ph += step;
+        if (ph > 2 * PI) ph -= 2 * PI;
+        buf[2 * i] = buf[2 * i + 1] = v;
+      }
+      size_t w;
+      i2s_write(I2S_SPK, buf, sizeof(buf), &w, portMAX_DELAY);
+    }
+    fill(0);
+    delay(120);
+  }
+  i2s_zero_dma_buffer(I2S_SPK);
+}
 
 // ---------------------------------------------------------------- input
 static bool knobDown() { return g_encoderOk && !encoder.digitalRead(ENCODER_SWITCH_PIN); }
@@ -267,14 +300,20 @@ static WiFiClientSecure g_mqttTls;
 static PubSubClient g_mqtt(g_mqttTls);
 static uint32_t g_mqttRetryAt = 0;
 #endif
-static String g_readySong, g_readyJob, g_failedJob;
+static String g_readySong, g_readyJob, g_failedJob;   // full AI song
+static String g_quickSong, g_quickJob;                // quick no-AI version (sent when the AI is slow)
+static String g_stageJob, g_stage;                    // job_status: fal_queue / generating
 
 static void onMqtt(char *topic, byte *payload, unsigned len) {
   String body; body.reserve(len);
   for (unsigned i = 0; i < len; i++) body += (char)payload[i];
   String t(topic);
   Serial.printf("mqtt <- %s %s\n", topic, body.c_str());
-  if (t.endsWith("/song_ready")) { g_readyJob = jsonField(body, "job_id"); g_readySong = jsonField(body, "song_id"); }
+  if (t.endsWith("/song_ready")) {
+    if (jsonField(body, "kind") == "quick") { g_quickJob = jsonField(body, "job_id"); g_quickSong = jsonField(body, "song_id"); }
+    else { g_readyJob = jsonField(body, "job_id"); g_readySong = jsonField(body, "song_id"); }
+  }
+  else if (t.endsWith("/job_status")) { g_stageJob = jsonField(body, "job_id"); g_stage = jsonField(body, "stage"); }
   else if (t.endsWith("/job_failed")) g_failedJob = jsonField(body, "job_id");
   else if (t.endsWith("/settings")) {
     String v = jsonField(body, "volume");
@@ -310,6 +349,7 @@ static void mqttLoop() {
     g_mqtt.subscribe((base + "song_ready").c_str(), 1);
     g_mqtt.subscribe((base + "job_failed").c_str(), 1);
     g_mqtt.subscribe((base + "settings").c_str(), 1);
+    g_mqtt.subscribe((base + "job_status").c_str(), 1);
     Serial.printf("mqtt: connected to AWS IoT in %lu ms\n", millis() - t0);
   } else {
     Serial.printf("mqtt: connect failed, state %d (retry in 15 s)\n", g_mqtt.state());
@@ -325,37 +365,66 @@ static bool mqttUp() {
 #endif
 }
 
-// Waits for the song: MQTT push (instant) or, as a fallback, an HTTP poll (every 10 s with MQTT, 1.5 s without).
-// Returns song_id, or "" on failure / timeout (6 min covers a fal cold start).
-static String waitForSong(const String &jobId) {
+struct Ready { String song; bool quick; };
+
+// One HTTP look at the job (fallback when MQTT is down or a message was missed).
+static String pollJob(const String &jobId, String *status, String *stage, String *preview) {
+  HTTPClient http; WiFiClient plain; WiFiClientSecure tls;
+  if (!httpBegin(http, plain, tls, "/v1/jobs/" + jobId)) return "";
+  int code = http.GET();
+  String resp = code == 200 ? http.getString() : "";
+  http.end();
+  if (code == 404) { *status = "missing"; return ""; }
+  *status = jsonField(resp, "status");
+  *stage = jsonField(resp, "stage");
+  *preview = jsonField(resp, "preview_song_id");
+  if (*preview == "null") *preview = "";
+  String song = jsonField(resp, "song_id");
+  return song == "null" ? "" : song;
+}
+
+// Waits for the first playable song: the full AI song, or the quick version if the AI is slow.
+// Yellow spinner while generating, purple while waiting in the AI provider's queue.
+// Returns song "" on failure / timeout (6 min).
+static Ready waitForSong(const String &jobId) {
   uint32_t t0 = millis(), lastPoll = millis();
   int notFound = 0;
-  g_readySong = g_readyJob = g_failedJob = "";
+  bool queued = false;
+  g_readySong = g_readyJob = g_failedJob = g_quickSong = g_quickJob = g_stageJob = g_stage = "";
   while (millis() - t0 < 6 * 60 * 1000UL) {
-    spinner(WAIT, millis());
+    spinner(queued ? QUEUE : WAIT, millis());
     pollVolume();
     mqttLoop();
+    if (g_stageJob == jobId) {
+      bool q = g_stage == "fal_queue";
+      if (q != queued) Serial.printf("job %s: %s (%.0f s)\n", jobId.c_str(), q ? "waiting in AI queue" : "AI generating",
+                                     (millis() - t0) / 1000.0f);
+      queued = q;
+      g_stageJob = "";
+    }
     if (g_readyJob == jobId) {
       Serial.printf("song ready via MQTT after %.1f s\n", (millis() - t0) / 1000.0f);
-      return g_readySong;
+      return {g_readySong, false};
     }
-    if (g_failedJob == jobId) { Serial.println("job failed (MQTT)"); return ""; }
+    if (g_quickJob == jobId) {
+      Serial.printf("quick version ready via MQTT after %.1f s (AI still working)\n", (millis() - t0) / 1000.0f);
+      return {g_quickSong, true};
+    }
+    if (g_failedJob == jobId) { Serial.println("job failed (MQTT)"); return {"", false}; }
     uint32_t every = mqttUp() ? 10000 : 1500;
     if (millis() - lastPoll < every) { delay(20); continue; }
     lastPoll = millis();
-    HTTPClient http; WiFiClient plain; WiFiClientSecure tls;
-    if (!httpBegin(http, plain, tls, "/v1/jobs/" + jobId)) continue;
-    int code = http.GET();
-    String resp = code == 200 ? http.getString() : "";
-    http.end();
-    if (code == 404 && ++notFound >= 3) { Serial.println("job not found on server (restarted?)"); return ""; }
-    String st = jsonField(resp, "status");
-    Serial.printf("job %s: %s %s (%lus, poll)\n", jobId.c_str(), st.c_str(), jsonField(resp, "progress").c_str(),
-                  (millis() - t0) / 1000);
-    if (st == "done") return jsonField(resp, "song_id");
-    if (st == "failed") { Serial.println("error: " + jsonField(resp, "error")); return ""; }
+    String st, stage, preview;
+    String song = pollJob(jobId, &st, &stage, &preview);
+    if (st == "missing" && ++notFound >= 3) { Serial.println("job not found on server (restarted?)"); return {"", false}; }
+    Serial.printf("job %s: %s %s (%lus, poll)\n", jobId.c_str(), st.c_str(), stage.c_str(), (millis() - t0) / 1000);
+    queued = stage == "fal_queue";
+    if (st == "done" && song.length() && song != preview) return {song, false};
+    if (preview.length()) return {preview, true};
+    if (st == "done") return {song, false};
+    if (st == "failed") return {"", false};
   }
-  return "";
+  return {"", false};
 }
 
 static bool readExact(Stream *s, uint8_t *dst, size_t n, uint32_t timeoutMs = 8000) {
@@ -369,7 +438,7 @@ static bool readExact(Stream *s, uint8_t *dst, size_t n, uint32_t timeoutMs = 80
   return have == n;
 }
 
-static bool playSong(const String &songId) {
+static bool playSong(const String &songId, uint32_t colour = PLAY) {
   HTTPClient http; WiFiClient plain; WiFiClientSecure tls;
   if (!httpBegin(http, plain, tls, "/v1/songs/" + songId + "/audio")) return false;
   int code = http.GET();
@@ -388,7 +457,8 @@ static bool playSong(const String &songId) {
     uint8_t skip[64];
     for (uint32_t left = len + (len & 1); left;) { uint32_t k = min(left, (uint32_t)sizeof(skip)); if (!readExact(s, skip, k)) { http.end(); return false; } left -= k; }
   }
-  Serial.printf("playing %s: %.1f s\n", songId.c_str(), dataLen / 2.0f / SAMPLE_RATE);
+  float totalS = dataLen / 2.0f / SAMPLE_RATE;
+  Serial.printf("playing %s: %.1f s\n", songId.c_str(), totalS);
 
   const int N = 512;
   int16_t in[N], out[N * 2];
@@ -404,11 +474,15 @@ static bool playSong(const String &songId) {
     size_t w;
     i2s_write(I2S_SPK, out, frames * 4, &w, portMAX_DELAY);
     pollVolume();
-    spinner(PLAY, millis());
+    spinner(colour, millis());
     if (knobDown()) { skipped = true; break; }  // press to stop
   }
   i2s_zero_dma_buffer(I2S_SPK);
   http.end();
+  float playedS = (dataLen - left) / 2.0f / SAMPLE_RATE;
+  if (skipped) Serial.printf("play end: stopped by knob at %.1f of %.1f s\n", playedS, totalS);
+  else if (left >= 2) Serial.printf("play end: CUT OFF (network) at %.1f of %.1f s\n", playedS, totalS);
+  else Serial.printf("play end: finished (%.1f s)\n", totalS);
   if (skipped) { while (knobDown()) delay(10); }
   return true;
 }
@@ -504,6 +578,46 @@ void setup() {
   Serial.println("Ready: hold the knob and hum, let go to make a song.");
 }
 
+static String g_lastSong;          // for short-press replay (full version once it arrives)
+static String g_pendingJob;        // heard the quick version, still waiting for the full AI song
+static uint32_t g_pendingSince = 0, g_pendingPoll = 0;
+
+static void playAnnounced(const String &song, bool quick) {
+  announce();
+  g_lastSong = song;
+  if (!playSong(song, quick ? QUICK : PLAY)) { fill(ERR); beepError(); delay(800); }
+  fill(IDLE);
+}
+
+// After the quick version: play the full AI song as soon as it arrives (MQTT, or an HTTP poll every 10 s).
+static void checkPending() {
+  if (g_pendingJob.isEmpty()) return;
+  String full;
+  if (g_readyJob == g_pendingJob) full = g_readySong;
+  if (g_failedJob == g_pendingJob || millis() - g_pendingSince > 6 * 60 * 1000UL) {
+    Serial.println("full version not coming (failed / timeout); keeping the quick one");
+    g_pendingJob = "";
+    return;
+  }
+  if (full.isEmpty() && millis() - g_pendingPoll > (mqttUp() ? 10000UL : 3000UL)) {
+    g_pendingPoll = millis();
+    String st, stage, preview;
+    String song = pollJob(g_pendingJob, &st, &stage, &preview);
+    if (st == "done" && song.length() && song != preview) full = song;
+    else if (st == "done" || st == "failed" || st == "missing") {
+      Serial.println("full version not coming; keeping the quick one");
+      g_pendingJob = "";
+      return;
+    }
+  }
+  if (full.length()) {
+    Serial.printf("full AI song %s arrived %.1f s after the quick version\n", full.c_str(),
+                  (millis() - g_pendingSince) / 1000.0f);
+    g_pendingJob = "";
+    playAnnounced(full, false);
+  }
+}
+
 void loop() {
   static uint32_t lastBeat = 0;
   if (Serial.available()) { Serial.read(); printStatus(); }  // type any key in the monitor for status
@@ -511,7 +625,18 @@ void loop() {
   pollVolume();
   mqttLoop();
   if (WiFi.status() != WL_CONNECTED) { connectWifi(); fill(IDLE); }
+  checkPending();
   if (!knobDown()) { delay(20); return; }
+
+  // short press = replay the last song; hold = record
+  uint32_t p0 = millis();
+  while (knobDown() && millis() - p0 < SHORT_PRESS_MS) delay(10);
+  if (!knobDown()) {
+    if (g_lastSong.isEmpty()) { Serial.println("short press: no song to replay yet (hold to hum)"); beep(330, 120); return; }
+    Serial.printf("short press: replay %s\n", g_lastSong.c_str());
+    playAnnounced(g_lastSong, false);
+    return;
+  }
 
   levelBar(0, REC);  // instant red feedback before the mic settles
   beep(660, 60);
@@ -521,12 +646,15 @@ void loop() {
   beep(990, 60);
 
   uint32_t t0 = millis();
+  g_pendingJob = "";
   String job = uploadHum(wav, len);
   free(wav);
   if (job.isEmpty()) { fill(ERR); beepError(); delay(800); fill(IDLE); return; }
-  String song = waitForSong(job);
-  if (song.isEmpty()) { fill(ERR); beepError(); delay(800); fill(IDLE); return; }
-  Serial.printf("song %s ready after %.1f s\n", song.c_str(), (millis() - t0) / 1000.0f);
-  if (!playSong(song)) { fill(ERR); beepError(); delay(800); }
-  fill(IDLE);
+  Ready r = waitForSong(job);
+  if (r.song.isEmpty()) { fill(ERR); beepError(); delay(800); fill(IDLE); return; }
+  Serial.printf("%s %s ready after %.1f s\n", r.quick ? "quick version" : "song", r.song.c_str(), (millis() - t0) / 1000.0f);
+  if (r.quick) { g_pendingJob = job; g_pendingSince = g_pendingPoll = millis(); }
+  playAnnounced(r.song, r.quick);
+  mqttLoop();
+  checkPending();  // full version may have arrived while the quick one was playing
 }

@@ -66,12 +66,15 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 
 ```json
 {"job_id": "j_c2935e64bc", "device_id": "musepal-001", "status": "processing",
- "progress": 0.3, "song_id": null, "error": null, "created_at": "2026-12-07T21:48:19Z"}
+ "progress": 0.3, "song_id": null, "error": null, "created_at": "2026-12-07T21:48:19Z",
+ "stage": "fal_queue", "preview_song_id": null}
 ```
 
 - `status`：`queued` → `processing` → `done` / `failed`。
 - `progress` 是 0~1，可以直接画进度条。
 - `done` 时 `song_id` 有值；`failed` 时 `error` 有值，例如 `hum_not_heard`（哼得太小声或太短）。
+- `stage`：当前步骤。`fal_queue` = 在 AI 服务商那边排队（还没轮到），`generating` = AI 在算。
+- **快速版**：开始后约 30 秒（`QUICK_AFTER_S`）AI 还没出歌，服务器先用旋律做一个不用 AI 的钢琴版（几秒做好）。`preview_song_id` 就是它的歌曲 id，同时推 `song_ready`（`kind: "quick"`）。AI 完整版好了以后，`song_id` 才有值，再推一次 `song_ready`（`kind: "full"`）。如果 AI 最后失败了，任务仍算 `done`，`song_id` 等于快速版。
 - 服务器重启时，没做完的任务会自动接着做，不会丢。
 
 ### GET /v1/songs?device_id=musepal-001
@@ -104,7 +107,8 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 
 | 主题 | 内容 | 时机 |
 |---|---|---|
-| `musepal/<设备>/song_ready` | `{"job_id","song_id","title","duration_s"}` | 歌生成好 |
+| `musepal/<设备>/song_ready` | `{"job_id","song_id","title","duration_s","kind"}` | 歌生成好；`kind` 是 `quick`（快速版）或 `full`（AI 完整版） |
+| `musepal/<设备>/job_status` | `{"job_id","stage"}` | `stage` 变成 `fal_queue` / `generating` 时（板子据此换紫灯/黄灯） |
 | `musepal/<设备>/job_failed` | `{"job_id","error"}` | 生成失败 |
 | `musepal/<设备>/settings` | `{"volume","mode"}` | PATCH 改了设置 |
 

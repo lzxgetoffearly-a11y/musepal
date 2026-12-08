@@ -57,7 +57,8 @@ _load_ssm_secrets()
 from mock_server.app import (  # noqa: E402  reuse the exact API models
     Device, DevicePatch, DeviceDesired, DeviceReported, HumCreated, Job, JobStatus, Song, SongList,
 )
-from musepal.pipeline import HumTooQuiet, hum_to_song  # noqa: E402
+from musepal.generators import GenerationCancelled  # noqa: E402
+from musepal.pipeline import HumTooQuiet, generate_song, prepare, quick_song  # noqa: E402
 
 log = logging.getLogger("musepal")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -166,8 +167,27 @@ def _publish(device_id: str, topic: str, payload: dict) -> None:
         log.exception("mqtt publish failed")
 
 
+_active_jobs = {"n": 0}                # jobs currently in the pipeline
+_ping_cancel = threading.Event()      # set when a real job arrives: withdraws a queued keep-warm ping
+
+
+def _ping() -> None:
+    """Keep-warm ping at LOW priority, skipped while a real song is being made, cancelled when one arrives."""
+    from musepal.warm import fal_ping
+    if _active_jobs["n"]:
+        return
+    _ping_cancel.clear()
+    _last_fal["t"] = time.time()
+    try:
+        log.info("fal keep-warm ping took %.1fs", fal_ping(cancel=_ping_cancel))
+    except GenerationCancelled:
+        log.info("fal keep-warm ping cancelled: a real song came in")
+    except Exception:  # noqa: BLE001
+        log.exception("fal keep-warm ping failed")
+
+
 def _keep_warm_loop() -> None:
-    from musepal.warm import fal_ping, warm_transcriber
+    from musepal.warm import warm_transcriber
     try:
         log.info("transcriber warm-up took %.1fs", warm_transcriber())
     except Exception:  # noqa: BLE001
@@ -176,27 +196,19 @@ def _keep_warm_loop() -> None:
         return
     # Restarts (deploys) wipe _last_seen; warm fal once right away so the next
     # hum after a deploy doesn't hit a ~60 s cold start. Costs ~$0.0006.
-    _last_fal["t"] = time.time()
-    try:
-        log.info("fal startup warm-up took %.1fs", fal_ping())
-    except Exception:  # noqa: BLE001
-        log.exception("fal startup warm-up failed")
+    _ping()
     while True:
         time.sleep(30)
         now = time.time()
         active = any(now - t < ACTIVE_WINDOW_S for t in _last_seen.values())
         if active and now - _last_fal["t"] > KEEP_WARM_S:
-            _last_fal["t"] = now
-            try:
-                log.info("fal keep-warm ping took %.1fs", fal_ping())
-            except Exception:  # noqa: BLE001
-                log.exception("fal keep-warm ping failed")
+            _ping()
 
 
 threading.Thread(target=_keep_warm_loop, daemon=True, name="keep-warm").start()
 
 for raw in store.list_json("meta/songs/"):
-    s = Song(**{k: raw[k] for k in Song.model_fields})
+    s = Song(**{k: raw[k] for k in Song.model_fields if k in raw})
     _songs[s.song_id] = s
 for raw in store.list_json("meta/devices/"):
     d = Device(**raw)
@@ -233,37 +245,117 @@ def _save_job(job: dict) -> None:
     p.write_text(json.dumps({k: (v.value if isinstance(v, JobStatus) else v) for k, v in job.items()}, default=str))
 
 
+QUICK_AFTER_S = float(os.environ.get("QUICK_AFTER_S", "30"))  # send the no-AI quick version after this
+
+
+def _store_song(song: Song, full_path: str, device_wav: str, meta: dict) -> None:
+    store.put(f"songs/{song.song_id}.wav", device_wav, "audio/wav")
+    if full_path.endswith(".mp3"):
+        store.put(f"songs/{song.song_id}.mp3", full_path, "audio/mpeg")
+    store.put_json(f"meta/songs/{song.song_id}.json", song.model_dump(mode="json") | meta)
+    with _lock:
+        _songs[song.song_id] = song
+
+
+def _to_mp3(wav: str) -> str:
+    """Best effort: an mp3 for the parent app (?format=mp3). Returns the wav path if ffmpeg is missing."""
+    mp3 = str(Path(wav).with_suffix(".mp3"))
+    try:
+        import subprocess
+        subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", wav, "-b:a", "128k", mp3],
+                       check=True, timeout=60)
+        return mp3
+    except Exception:  # noqa: BLE001
+        return wav
+
+
+def _set_stage(job_id: str, stage: str) -> None:
+    job = _jobs[job_id]
+    if job.get("stage") == stage:
+        return
+    job["stage"] = stage
+    if stage in ("fal_queue", "generating"):
+        job["status"] = JobStatus.processing
+        _publish(job["device_id"], "job_status", {"job_id": job_id, "stage": stage})
+    log.info("job %s stage -> %s", job_id, stage)
+
+
 def _run(job_id: str, hum_path: str) -> None:
     job = _jobs[job_id]
+    _active_jobs["n"] += 1
+    _ping_cancel.set()  # a queued keep-warm ping must not sit in front of a real song
 
     def progress(stage: str, frac: float) -> None:
         job["status"], job["progress"], job["stage"] = JobStatus.processing, frac, stage
 
     t0 = time.time()
+    work = DATA / "work" / job_id
+    full_done = threading.Event()
+    quick_lock = threading.Lock()
+    quick: dict = {}
+
+    def send_quick(prep) -> None:
+        """Runs QUICK_AFTER_S after the job started, unless the AI song is already done."""
+        if full_done.wait(max(0.0, QUICK_AFTER_S - (time.time() - t0))):
+            return
+        try:
+            tq = time.time()
+            full, dev, dur = quick_song(prep)
+            full = _to_mp3(full)
+            with quick_lock:
+                if full_done.is_set():
+                    return
+                sid = "s_" + uuid.uuid4().hex[:10]
+                song = Song(song_id=sid, device_id=job["device_id"], title=prep.title + "（快速版）",
+                            duration_s=dur, url=f"/v1/songs/{sid}/audio", created_at=_now(),
+                            kind="quick", job_id=job_id)
+                _store_song(song, full, dev, {"lyrics": "", "key": prep.tr.key, "bpm": prep.tr.bpm,
+                                              "provider": "quick", "made_after_s": round(time.time() - t0, 2)})
+                quick.update(song_id=sid, at_s=round(time.time() - t0, 2), render_s=round(time.time() - tq, 2))
+                job["preview_song_id"] = sid
+                _save_job(job)
+            log.info("job %s: AI slow, sent quick version %s at %.1fs", job_id, sid, time.time() - t0)
+            _publish(job["device_id"], "song_ready", {"job_id": job_id, "song_id": sid, "title": song.title,
+                                                      "duration_s": dur, "kind": "quick"})
+        except Exception:  # noqa: BLE001
+            log.exception("job %s: quick version failed", job_id)
+
     try:
+        prep = prepare(hum_path, str(work), stem="p_" + job_id, progress=progress)
+        threading.Thread(target=send_quick, args=(prep,), daemon=True, name=f"quick-{job_id}").start()
+        _last_fal["t"] = time.time()
+        try:
+            out = generate_song(prep, progress=progress, on_status=lambda st: _set_stage(job_id, st))
+        except Exception:
+            with quick_lock:
+                full_done.set()
+            if quick:  # the child already heard the quick version: finish with that instead of an error
+                job.update(status=JobStatus.done, progress=1.0, song_id=quick["song_id"], stage="done",
+                           error=None)
+                _save_job(job)
+                log.exception("job %s: AI failed, keeping quick version %s", job_id, quick["song_id"])
+                return
+            raise
+        _last_fal["t"] = time.time()
+        with quick_lock:
+            full_done.set()
         song_id = "s_" + uuid.uuid4().hex[:10]
-        work = DATA / "work" / job_id
-        _last_fal["t"] = time.time()
-        out = hum_to_song(hum_path, str(work), stem=song_id, progress=progress)
-        _last_fal["t"] = time.time()
-        store.put(f"songs/{song_id}.wav", out.device_wav, "audio/wav")
-        store.put(f"songs/{song_id}.mp3", out.song_path, "audio/mpeg")
-        store.put(f"hums/{job_id}.wav", hum_path, "audio/wav")
         song = Song(song_id=song_id, device_id=job["device_id"], title=out.title,
-                    duration_s=out.duration_s, url=f"/v1/songs/{song_id}/audio", created_at=_now())
-        meta = song.model_dump(mode="json") | {
-            "job_id": job_id, "lyrics": out.lyrics, "key": out.key, "bpm": out.bpm,
-            "notes": out.notes, "timings": out.timings | {"total_s": round(time.time() - t0, 2)},
-            "provider": out.provider,
-        }
-        store.put_json(f"meta/songs/{song_id}.json", meta)
-        with _lock:
-            _songs[song_id] = song
-            job.update(status=JobStatus.done, progress=1.0, song_id=song_id, stage="done")
+                    duration_s=out.duration_s, url=f"/v1/songs/{song_id}/audio", created_at=_now(),
+                    kind="full", job_id=job_id)
+        timings = out.timings | {"total_s": round(time.time() - t0, 2), "quick_used": bool(quick)}
+        if quick:
+            timings |= {"quick_sent_at_s": quick["at_s"], "quick_render_s": quick["render_s"]}
+        _store_song(song, out.song_path, out.device_wav, {
+            "lyrics": out.lyrics, "key": out.key, "bpm": out.bpm, "notes": out.notes,
+            "timings": timings, "provider": out.provider, "preview_song_id": quick.get("song_id"),
+        })
+        store.put(f"hums/{job_id}.wav", hum_path, "audio/wav")
+        job.update(status=JobStatus.done, progress=1.0, song_id=song_id, stage="done")
         _save_job(job)
-        log.info("job %s done in %.1fs: %s", job_id, time.time() - t0, meta["timings"])
-        _publish(job["device_id"], "song_ready", {"job_id": job_id, "song_id": song_id,
-                                                  "title": song.title, "duration_s": song.duration_s})
+        log.info("job %s done in %.1fs: %s", job_id, time.time() - t0, timings)
+        _publish(job["device_id"], "song_ready", {"job_id": job_id, "song_id": song_id, "title": song.title,
+                                                  "duration_s": song.duration_s, "kind": "full"})
     except HumTooQuiet as e:
         job.update(status=JobStatus.failed, error="hum_not_heard", stage="failed")
         _save_job(job)
@@ -274,6 +366,9 @@ def _run(job_id: str, hum_path: str) -> None:
         _save_job(job)
         log.exception("job %s failed", job_id)
         _publish(job["device_id"], "job_failed", {"job_id": job_id, "error": "generation_failed"})
+    finally:
+        full_done.set()
+        _active_jobs["n"] -= 1
 
 
 def _restore_jobs() -> None:
@@ -354,7 +449,7 @@ def get_job(job_id: str):
         raise HTTPException(404, "job not found")
     return Job(job_id=j["job_id"], device_id=j["device_id"], status=j["status"],
                progress=j["progress"], song_id=j.get("song_id"), error=j.get("error"),
-               created_at=j["created_at"])
+               created_at=j["created_at"], stage=j.get("stage"), preview_song_id=j.get("preview_song_id"))
 
 
 @app.get("/v1/songs", response_model=SongList, tags=["songs"], dependencies=v1)

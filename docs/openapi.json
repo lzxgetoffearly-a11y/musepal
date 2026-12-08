@@ -811,6 +811,30 @@
       "type": "string",
       "format": "date-time",
       "title": "Created At"
+     },
+     "stage": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Stage",
+      "description": "transcribe | render | generate | fal_queue | generating | encode | done | failed. fal_queue = waiting in the AI provider's line"
+     },
+     "preview_song_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Preview Song Id",
+      "description": "Quick no-AI version, sent when the AI takes > ~30 s"
      }
     },
     "type": "object",
@@ -869,6 +893,23 @@
       "type": "string",
       "format": "date-time",
       "title": "Created At"
+     },
+     "kind": {
+      "type": "string",
+      "title": "Kind",
+      "description": "full = AI song; quick = instant piano version sent while the AI is slow",
+      "default": "full"
+     },
+     "job_id": {
+      "anyOf": [
+       {
+        "type": "string"
+       },
+       {
+        "type": "null"
+       }
+      ],
+      "title": "Job Id"
      }
     },
     "type": "object",

@@ -33,11 +33,12 @@ def warm_transcriber() -> float:
     return time.time() - t0
 
 
-def fal_ping() -> float:
+def fal_ping(cancel=None) -> float:
+    """Low priority, so real songs from our account are served first; `cancel` withdraws it from the queue."""
     from .generators import SongRequest, get_generator
     gen = get_generator("fal_acestep")
     with tempfile.TemporaryDirectory() as d:
         src = _tone_wav(str(Path(d) / "ping.wav"))
         res = gen.generate(SongRequest(src, "[Verse]\n啦啦啦", "soft piano", cover_strength=0.5),
-                           str(Path(d) / "ping_out.mp3"))
+                           str(Path(d) / "ping_out.mp3"), priority="low", cancel=cancel)
     return res.seconds

@@ -49,10 +49,21 @@ def to_device_wav(src: str, dst: str, peak: float = 0.9) -> float:
     return len(y) / DEVICE_SR
 
 
-def hum_to_song(hum_path: str, out_dir: str, *, theme: str = "star", style: str = DEFAULT_STYLE,
-                strength: float = 0.8, repeat: int = 3, seed: int | None = None,
-                generator: str | None = None, stem: str | None = None,
-                progress=lambda stage, frac: None) -> SongOutput:
+@dataclass
+class Prepared:
+    """Everything up to (not including) the AI call: notes, clean melody, lyrics."""
+    hummed: object            # Transcription of the hum
+    tr: object                # melody repeated (verse/chorus/verse)
+    melody_wav: str
+    lyrics: str
+    title: str
+    stem: str
+    out: Path
+    timings: dict
+
+
+def prepare(hum_path: str, out_dir: str, *, theme: str = "star", repeat: int = 3,
+            stem: str | None = None, progress=lambda stage, frac: None) -> Prepared:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     stem = stem or Path(hum_path).stem
@@ -72,21 +83,48 @@ def hum_to_song(hum_path: str, out_dir: str, *, theme: str = "star", style: str 
     render_wav(tr, str(melody))
     lyrics = write_lyrics(hummed, theme=theme, repeats=repeat)
     timings["3bc_render_lyrics_s"] = round(time.time() - t, 2)
+    return Prepared(hummed, tr, str(melody), lyrics, _TITLES.get(theme, "我的歌"), stem, out, timings)
 
+
+def quick_song(prep: Prepared) -> tuple[str, str, float]:
+    """No-AI quick version: (full-quality wav, 16 kHz device wav, duration_s)."""
+    from .quick import render_quick
+    full = prep.out / f"{prep.stem}_quick.wav"
+    render_quick(prep.tr, str(full))
+    dev = prep.out / f"{prep.stem}_quick_device.wav"
+    return str(full), str(dev), round(to_device_wav(str(full), str(dev)), 2)
+
+
+def generate_song(prep: Prepared, *, style: str = DEFAULT_STYLE, strength: float = 0.8,
+                  seed: int | None = None, generator: str | None = None,
+                  progress=lambda stage, frac: None, on_status=None, cancel=None) -> SongOutput:
+    timings = dict(prep.timings)
     progress("generate", 0.3)
     gen = get_generator(generator)
-    req = SongRequest(str(melody), lyrics, style, bpm=tr.bpm, key=tr.key,
+    req = SongRequest(prep.melody_wav, prep.lyrics, style, bpm=prep.tr.bpm, key=prep.tr.key,
                       cover_strength=strength, seed=seed)
     ext = ".wav" if gen.name == "fake" else ".mp3"
-    res = gen.generate(req, str(out / f"{stem}_song{ext}"))
+    res = gen.generate(req, str(prep.out / f"{prep.stem}_song{ext}"), on_status=on_status, cancel=cancel)
     timings["4_generate_s"] = round(res.seconds, 2)
+    for k in ("queue_s", "run_s"):
+        if k in res.meta:
+            timings[f"4_fal_{k}"] = res.meta[k]
 
     progress("encode", 0.9)
     t = time.time()
-    dev = out / f"{stem}_device.wav"
+    dev = prep.out / f"{prep.stem}_device.wav"
     dur = to_device_wav(res.path, str(dev))
     timings["encode_s"] = round(time.time() - t, 2)
 
-    return SongOutput(res.path, str(dev), round(dur, 2), _TITLES.get(theme, "我的歌"), lyrics,
-                      tr.key, tr.bpm, [n.name for n in hummed.notes], timings,
+    return SongOutput(res.path, str(dev), round(dur, 2), prep.title, prep.lyrics,
+                      prep.tr.key, prep.tr.bpm, [n.name for n in prep.hummed.notes], timings,
                       res.provider, res.meta)
+
+
+def hum_to_song(hum_path: str, out_dir: str, *, theme: str = "star", style: str = DEFAULT_STYLE,
+                strength: float = 0.8, repeat: int = 3, seed: int | None = None,
+                generator: str | None = None, stem: str | None = None,
+                progress=lambda stage, frac: None) -> SongOutput:
+    prep = prepare(hum_path, out_dir, theme=theme, repeat=repeat, stem=stem, progress=progress)
+    return generate_song(prep, style=style, strength=strength, seed=seed, generator=generator,
+                         progress=progress)

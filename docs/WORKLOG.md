@@ -236,3 +236,14 @@
 - 提前扫掉一个卡点：服务器没开 CORS，浏览器直接调接口会被拦。改成两个服务器都把 `app/web/` 挂在 `/app/`（同源），deploy.sh 也打包 app/web；加了占位页和 tests/test_web.py（6 个测试全过）。
 - 文档里写明：`<audio>` 带不了令牌请求头，要 fetch→blob 播放；进度条需要新加 `GET /v1/devices/{id}/jobs`。
 - 本地提交，未推送、未部署。
+
+## 19:15 30 秒出歌 + 不错过歌（Austin 确认计划后实施）
+- 诊断：今晚慢是 fal 公共队列（j_2c2d9f5368 排队 ~200 s，我们的预热请求也排在前面）；板子其实放了歌，只是 Austin 等太久错过了。
+- 服务器：
+  - 预热请求改为 fal 低优先级（`priority="low"`），有歌在做时不发，真任务一来取消排队中的预热。
+  - 生成改成 submit + 轮询，记录 `4_fal_queue_s`（排队）/`4_fal_run_s`（计算），并通过 MQTT `job_status` 推 `fal_queue`/`generating`。
+  - 30 秒保底：新模块 `musepal/quick.py`，旋律 + 按调性选的和弦（每小节 I/IV/V/vi）+ 贝斯，fluidsynth 真钢琴渲染（服务器上 1~2 秒），推 `song_ready kind=quick`；AI 完整版好了再推 `kind=full`。AI 失败时保留快速版。
+  - API 新字段：Job.stage / preview_song_id，Song.kind / job_id。pytest 9 个全过。
+  - 已部署（部署前确认无任务）。测试设备 test-001 实测：31.7 s 推快速版，41.4 s 推完整版（fal 排队 0.7 s，计算 38.7 s）。
+- 固件 0.3.0（已编译，待 Austin 允许后烧录）：叮咚+白光两闪（固定音量）、紫灯=排队、青灯=快速版、短按<0.4 s 重播最后一首、"play end: finished / CUT OFF / stopped" 日志；快速版之后在待机里继续等完整版（MQTT 或每 10 s 轮询）。
+- 音量说明：0~100 是固件刻度，增益=(v/100)²；60≈-9 dB，30≈-21 dB（相对最大），真实分贝要用分贝计测。
