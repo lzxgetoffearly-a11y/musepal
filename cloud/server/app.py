@@ -245,7 +245,8 @@ def _save_job(job: dict) -> None:
     p.write_text(json.dumps({k: (v.value if isinstance(v, JobStatus) else v) for k, v in job.items()}, default=str))
 
 
-QUICK_AFTER_S = float(os.environ.get("QUICK_AFTER_S", "30"))  # send the no-AI quick version after this
+QUICK_AFTER_S = float(os.environ.get("QUICK_AFTER_S", "0"))  # >0: send a no-AI quick version after this many s.
+# Off by default (Austin 2026-12-07: AI songs only).
 
 
 def _store_song(song: Song, full_path: str, device_wav: str, meta: dict) -> None:
@@ -322,7 +323,8 @@ def _run(job_id: str, hum_path: str) -> None:
 
     try:
         prep = prepare(hum_path, str(work), stem="p_" + job_id, progress=progress)
-        threading.Thread(target=send_quick, args=(prep,), daemon=True, name=f"quick-{job_id}").start()
+        if QUICK_AFTER_S > 0:
+            threading.Thread(target=send_quick, args=(prep,), daemon=True, name=f"quick-{job_id}").start()
         _last_fal["t"] = time.time()
         try:
             out = generate_song(prep, progress=progress, on_status=lambda st: _set_stage(job_id, st))

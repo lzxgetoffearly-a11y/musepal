@@ -74,7 +74,7 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 - `progress` 是 0~1，可以直接画进度条。
 - `done` 时 `song_id` 有值；`failed` 时 `error` 有值，例如 `hum_not_heard`（哼得太小声或太短）。
 - `stage`：当前步骤。`fal_queue` = 在 AI 服务商那边排队（还没轮到），`generating` = AI 在算。
-- **快速版**：开始后约 30 秒（`QUICK_AFTER_S`）AI 还没出歌，服务器先用旋律做一个不用 AI 的钢琴版（几秒做好）。`preview_song_id` 就是它的歌曲 id，同时推 `song_ready`（`kind: "quick"`）。AI 完整版好了以后，`song_id` 才有值，再推一次 `song_ready`（`kind: "full"`）。如果 AI 最后失败了，任务仍算 `done`，`song_id` 等于快速版。
+- **快速版（默认关闭，只用 AI 出歌）**：服务器设了 `QUICK_AFTER_S` 大于 0 时才启用：开始后这么多秒 AI 还没出歌，服务器先用旋律做一个不用 AI 的钢琴版（几秒做好）。`preview_song_id` 就是它的歌曲 id，同时推 `song_ready`（`kind: "quick"`）。AI 完整版好了以后，`song_id` 才有值，再推一次 `song_ready`（`kind: "full"`）。如果 AI 最后失败了，任务仍算 `done`，`song_id` 等于快速版。
 - 服务器重启时，没做完的任务会自动接着做，不会丢。
 
 ### GET /v1/songs?device_id=musepal-001
