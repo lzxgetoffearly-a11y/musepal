@@ -55,19 +55,7 @@ class FakeProvider(SongGenerator): ...      # 测试用：返回固定旋律
 - **生成较慢，大约需要 1–3 分钟。** 板子不需要等待，靠 MQTT 通知就行。App 端用轮询查看 /v1/jobs 的进度。
 - **格式：** Suno 返回 MP3，用 ffmpeg 转成 WAV（16 kHz，单声道，16-bit）后再给板子播放。
 
-## 5. 简历条目对应
-
-| 简历条目 | v1 是否实现 |
-|---|---|
-| FreeRTOS 固件 | 是 |
-| FastAPI + Docker + Caddy + EC2 | 是 |
-| S3、IoT Core、Device Shadow | 是 |
-| 哼唱识别评测（FFT/YIN/pYIN/CREPE） | 是（即 ③） |
-| 安全 Agent（LangGraph + Llama Guard 3，最多重试 3 次，fail-closed） | 是（即 ⑤） |
-| 分段延迟统计、故障注入、4 小时浸泡测试 | 是 |
-| g4dn GPU 按需渲染 | 推迟到 v2：额度批下来后增加 MusicGenProvider |
-
-## 6. 实施顺序
+## 5. 实施顺序
 
 1. **Mac 本地：** 把假服务器改成真流水线的骨架（Worker、生成器接口、FakeProvider），接口保持不变。
 2. **Mac 本地：** 写 ③ 哼唱 → 音符，以及 ③b 渲染旋律音频。
