@@ -55,7 +55,7 @@ def _load_ssm_secrets() -> None:
 _load_ssm_secrets()
 
 from mock_server.app import (  # noqa: E402  reuse the exact API models
-    Device, DevicePatch, DeviceDesired, DeviceReported, HumCreated, Job, JobStatus, Song, SongList,
+    Device, DevicePatch, DeviceDesired, DeviceReported, HumCreated, Job, JobList, JobStatus, Song, SongList, recent_jobs,
 )
 from musepal.generators import GenerationCancelled  # noqa: E402
 from musepal.pipeline import HumTooQuiet, generate_song, prepare, quick_song  # noqa: E402
@@ -253,7 +253,9 @@ def _store_song(song: Song, full_path: str, device_wav: str, meta: dict) -> None
     store.put(f"songs/{song.song_id}.wav", device_wav, "audio/wav")
     if full_path.endswith(".mp3"):
         store.put(f"songs/{song.song_id}.mp3", full_path, "audio/mpeg")
-    store.put_json(f"meta/songs/{song.song_id}.json", song.model_dump(mode="json") | meta)
+    record = song.model_dump(mode="json") | meta
+    song = Song.model_validate(record)
+    store.put_json(f"meta/songs/{song.song_id}.json", record)
     with _lock:
         _songs[song.song_id] = song
 
@@ -454,9 +456,15 @@ def get_job(job_id: str):
                created_at=j["created_at"], stage=j.get("stage"), preview_song_id=j.get("preview_song_id"))
 
 
+@app.get("/v1/devices/{device_id}/jobs", response_model=JobList, tags=["devices"], dependencies=v1)
+def list_device_jobs(device_id: str, limit: int = Query(10, ge=1, le=100)):
+    jobs = recent_jobs(list(_jobs.values()), device_id, limit)
+    return JobList(items=[Job.model_validate(job) for job in jobs])
+
+
 @app.get("/v1/songs", response_model=SongList, tags=["songs"], dependencies=v1)
 def list_songs(device_id: str = Query(...)):
-    items = sorted((s for s in _songs.values() if s.device_id == device_id),
+    items = sorted((s for s in list(_songs.values()) if s.device_id == device_id),
                    key=lambda s: s.created_at, reverse=True)
     return SongList(items=items)
 

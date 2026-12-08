@@ -74,6 +74,15 @@ class Job(BaseModel):
     preview_song_id: Optional[str] = Field(None, description="Quick no-AI version, sent when the AI takes > ~30 s")
 
 
+class JobList(BaseModel):
+    items: list[Job]
+
+
+def recent_jobs(records, device_id: str, limit: int):
+    matches = (j for j in records if j["device_id"] == device_id)
+    return sorted(matches, key=lambda j: j["created_at"], reverse=True)[:limit]
+
+
 class Song(BaseModel):
     song_id: str
     device_id: str
@@ -83,6 +92,10 @@ class Song(BaseModel):
     created_at: datetime
     kind: str = Field("full", description="full = AI song; quick = instant piano version sent while the AI is slow")
     job_id: Optional[str] = None
+    lyrics: Optional[str] = None
+    key: Optional[str] = None
+    bpm: Optional[float] = None
+    safety: Optional[dict] = None
 
 
 class SongList(BaseModel):
@@ -176,7 +189,8 @@ def _advance(job: dict) -> None:
             song_id=song_id,
             device_id=job["device_id"],
             title=_TITLES[seed % len(_TITLES)],
-            duration_s=8.0,
+            duration_s=8.0, job_id=job["job_id"], key="C major", bpm=150,
+            lyrics="Twinkle softly, little star",
             url=f"/v1/songs/{song_id}/audio",
             created_at=_now(),
         )
@@ -186,7 +200,8 @@ def _advance(job: dict) -> None:
 def _job_out(job: dict) -> Job:
     return Job(job_id=job["job_id"], device_id=job["device_id"], status=job["status"],
                progress=job["progress"], song_id=job.get("song_id"),
-               error=job.get("error"), created_at=job["created_at"])
+               error=job.get("error"), created_at=job["created_at"],
+               stage="generating" if job["status"] == JobStatus.processing else job["status"].value)
 
 
 # ---------- routes ----------
@@ -222,6 +237,14 @@ def get_job(job_id: str):
         raise HTTPException(404, "job not found")
     _advance(job)
     return _job_out(job)
+
+
+@app.get("/v1/devices/{device_id}/jobs", response_model=JobList, tags=["devices"])
+def list_device_jobs(device_id: str, limit: int = Query(10, ge=1, le=100)):
+    jobs = recent_jobs(list(_jobs.values()), device_id, limit)
+    for job in jobs:
+        _advance(job)
+    return JobList(items=[_job_out(job) for job in jobs])
 
 
 @app.get("/v1/songs", response_model=SongList, tags=["songs"],

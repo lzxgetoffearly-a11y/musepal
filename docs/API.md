@@ -126,3 +126,11 @@ App 不用接 MQTT，轮询 `GET /v1/jobs/{id}` 或歌单即可。
 | 429 | 超过每日上限 |
 
 错误响应格式：`{"detail": "..."}`。
+
+## 家长端网页
+
+打开同源的 `/app/`，选择设备（默认 `musepal-001`）。网页按设备刷新歌单和任务，每五秒查询一次。连接受保护的服务器时，每个 API 请求都带 `X-App-Token`。
+
+- `GET /v1/devices/{device_id}/jobs?limit=10` 返回 `{"items":[...]}`，按创建时间从新到旧排序。limit 范围为 1–100。每项与单个 Job 接口一致，包括 status、progress 和可选的 stage。
+- 歌单和歌曲详情可返回可空的 `lyrics`、`key`、`bpm`、`safety`。历史歌曲没有这些记录时显示为空。
+- 网页优先请求 MP3，当文件不存在时回退到 WAV。设备设置只 PATCH 本次修改的字段；后端提供 `desired.vocals` 时才显示人声开关。
