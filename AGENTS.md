@@ -13,7 +13,10 @@ cloud/
   musepal/render.py       notes -> clean melody WAV (currently sine-ish additive synth: _tone)
   musepal/lyrics.py       notes/phrases -> Chinese lyrics from a hand-written kid-safe BANK
   musepal/generators.py   SongRequest -> fal "fal-ai/ace-step-1.5/cover" (FalAceStepCover) or FakeGenerator
-  musepal/pipeline.py     hum_to_song(): transcribe -> render -> lyrics -> generate -> 16 kHz device WAV
+  musepal/pipeline.py     prepare() (transcribe -> render -> lyrics) + generate_song() (AI -> 16 kHz device WAV);
+                          hum_to_song() = both, used by the CLI
+  musepal/quick.py        no-AI piano+chords "quick version"; OFF by default (QUICK_AFTER_S=0, owner wants AI only)
+  musepal/warm.py         keep-warm: fal ping at LOW priority, skipped/cancelled while a real job runs
   server/app.py           real FastAPI server (jobs, songs, devices, MQTT push, token auth)
   mock_server/app.py      fake server with the SAME pydantic models (server imports them from here)
   make_song.py            CLI: run the pipeline on one file
@@ -40,6 +43,12 @@ cp .env.example .env   # then the human pastes their own FAL_KEY into .env for r
 - `GENERATOR=fake` in `.env` makes the server skip fal (offline).
 - Swagger UI is at `http://localhost:8000/docs`.
 - If `FAL_KEY` is missing, `FalAceStepCover` raises "FAL_KEY is empty". Use `--generator fake` or ask the human for a key. Never invent one.
+
+Current behaviour worth knowing (2026-12-08):
+- `FalAceStepCover.generate(..., on_status=, priority=, cancel=)` uses `fal_client.submit` + polling. It reports `fal_queue` / `generating`, which the server pushes to the board on MQTT `musepal/<device>/job_status` (purple LED while queued). It records `4_fal_queue_s` / `4_fal_run_s` in the song meta.
+- API fields added: `Job.stage`, `Job.preview_song_id`, `Song.kind` (`full` | `quick`), `Song.job_id`. MQTT `song_ready` carries `kind`.
+- Board firmware 0.3.0: chime on song arrival, purple queue light, short knob press (<0.4 s) replays the last song, "play end: finished / CUT OFF / stopped" log lines.
+- Latency is dominated by fal's shared queue (40 s to 3 min on busy evenings). Self-hosting on an AWS GPU is blocked on a quota request. Do not try to "fix" latency by adding parallel fal requests.
 
 ## 3. Hard rules (CI and review will reject violations)
 
