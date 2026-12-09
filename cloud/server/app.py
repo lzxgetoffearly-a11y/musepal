@@ -58,6 +58,7 @@ from mock_server.app import (  # noqa: E402  reuse the exact API models
     Device, DevicePatch, DeviceDesired, DeviceReported, HumCreated, Job, JobStatus, Song, SongList,
 )
 from musepal.generators import GenerationCancelled  # noqa: E402
+from musepal.output_safety import UnsafeOutput
 from musepal.pipeline import HumTooQuiet, generate_song, prepare, quick_song  # noqa: E402
 
 log = logging.getLogger("musepal")
@@ -328,6 +329,10 @@ def _run(job_id: str, hum_path: str) -> None:
         _last_fal["t"] = time.time()
         try:
             out = generate_song(prep, progress=progress, on_status=lambda st: _set_stage(job_id, st))
+        except UnsafeOutput:
+            with quick_lock:
+                full_done.set()
+            raise
         except Exception:
             with quick_lock:
                 full_done.set()
@@ -349,7 +354,7 @@ def _run(job_id: str, hum_path: str) -> None:
         if quick:
             timings |= {"quick_sent_at_s": quick["at_s"], "quick_render_s": quick["render_s"]}
         _store_song(song, out.song_path, out.device_wav, {
-            "lyrics": out.lyrics, "key": out.key, "bpm": out.bpm, "notes": out.notes,
+            "lyrics": out.lyrics, "key": out.key, "bpm": out.bpm, "notes": out.notes, "safety": out.safety,
             "timings": timings, "provider": out.provider, "preview_song_id": quick.get("song_id"),
         })
         store.put(f"hums/{job_id}.wav", hum_path, "audio/wav")
@@ -358,6 +363,10 @@ def _run(job_id: str, hum_path: str) -> None:
         log.info("job %s done in %.1fs: %s", job_id, time.time() - t0, timings)
         _publish(job["device_id"], "song_ready", {"job_id": job_id, "song_id": song_id, "title": song.title,
                                                   "duration_s": song.duration_s, "kind": "full"})
+    except UnsafeOutput:
+        job.update(status=JobStatus.failed, error="unsafe_output", stage="failed")
+        _save_job(job)
+        _publish(job["device_id"], "job_failed", {"job_id": job_id, "error": "unsafe_output"})
     except HumTooQuiet as e:
         job.update(status=JobStatus.failed, error="hum_not_heard", stage="failed")
         _save_job(job)

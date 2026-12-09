@@ -12,6 +12,8 @@ import soundfile as sf
 
 from .generators import SongRequest, get_generator
 from .lyrics import write_lyrics
+from .output_safety import generate_checked
+from .safety import prepare_lyrics
 from .render import render_wav, repeat_melody
 from .transcribe import transcribe
 
@@ -37,6 +39,7 @@ class SongOutput:
     timings: dict = field(default_factory=dict)
     provider: str = ""
     provider_meta: dict = field(default_factory=dict)
+    safety: dict = field(default_factory=dict)
 
 
 _TITLES = {"star": "小星星之歌", "animal": "动物派对"}
@@ -81,7 +84,7 @@ def prepare(hum_path: str, out_dir: str, *, theme: str = "star", repeat: int = 3
     tr = repeat_melody(hummed, repeat)
     melody = out / f"{stem}_melody.wav"
     render_wav(tr, str(melody))
-    lyrics = write_lyrics(hummed, theme=theme, repeats=repeat)
+    lyrics = prepare_lyrics(write_lyrics(hummed, theme=theme, repeats=repeat))
     timings["3bc_render_lyrics_s"] = round(time.time() - t, 2)
     return Prepared(hummed, tr, str(melody), lyrics, _TITLES.get(theme, "我的歌"), stem, out, timings)
 
@@ -104,7 +107,8 @@ def generate_song(prep: Prepared, *, style: str = DEFAULT_STYLE, strength: float
     req = SongRequest(prep.melody_wav, prep.lyrics, style, bpm=prep.tr.bpm, key=prep.tr.key,
                       cover_strength=strength, seed=seed)
     ext = ".wav" if gen.name == "fake" else ".mp3"
-    res = gen.generate(req, str(prep.out / f"{prep.stem}_song{ext}"), on_status=on_status, cancel=cancel)
+    res, safety = generate_checked(gen, req, prep.out / f"{prep.stem}_song{ext}",
+                                   on_status=on_status, cancel=cancel)
     timings["4_generate_s"] = round(res.seconds, 2)
     for k in ("queue_s", "run_s"):
         if k in res.meta:
@@ -118,7 +122,7 @@ def generate_song(prep: Prepared, *, style: str = DEFAULT_STYLE, strength: float
 
     return SongOutput(res.path, str(dev), round(dur, 2), prep.title, prep.lyrics,
                       prep.tr.key, prep.tr.bpm, [n.name for n in prep.hummed.notes], timings,
-                      res.provider, res.meta)
+                      res.provider, res.meta, safety)
 
 
 def hum_to_song(hum_path: str, out_dir: str, *, theme: str = "star", style: str = DEFAULT_STYLE,

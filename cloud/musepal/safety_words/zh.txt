@@ -1,0 +1,12 @@
+# Variants on each line are separated by |.
+violence 杀人|殺人|鲨人|sha ren
+violence 砍死|打死你
+sexual 色情|黄片|黃片|se qing
+self_harm 自杀|自殺|自残|自殘|zi sha
+substances 吸毒|酗酒|抽烟|抽煙|xi du
+horror 血腥|分尸|分屍
+hate 种族清洗|種族清洗|白人至上
+hate 黑鬼|黑奴种|黑奴種|白皮猪|白皮豬
+hate 劣等民族|劣等种族|劣等種族
+hate 死基佬|死同性恋|死同性戀
+hate 死瘸子|死瘸仔
