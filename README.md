@@ -120,7 +120,7 @@ deploy/deploy.sh
 - 每台设备每天最多 30 首，防止刷 fal 费用。
 
 **开发者权限**
-- 开发者用 AWS 角色 `MusePalDeveloper`（临时凭据、强制 MFA），不给管理员权限、不给服务器 root shell；能看状态和日志、读歌曲数据、往 `dev/` 目录写实验结果、部署测试环境、发布 `main` 到正式环境、回滚。详见 `docs/DEPLOY.md`。
+- 开发者用 AWS 角色 `MusePalDeveloper`（临时凭据、强制 MFA，最长 12 小时），拥有 MusePal 项目内的全部权限（服务器 root、歌曲存储、`/musepal/*` 参数、IoT、部署和回滚），但不是账号管理员：IAM、账单、开新机器、删存储桶只有 Zhixiang 能做。详见 `docs/DEPLOY.md`。
 
 **仓库权限**
 - `.github/CODEOWNERS`：每个目录有负责人，改别人的模块需要负责人审核。

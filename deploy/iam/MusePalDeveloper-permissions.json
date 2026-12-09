@@ -2,198 +2,113 @@
  "Version": "2012-10-17",
  "Statement": [
   {
-   "Sid": "SeeServerAndMetrics",
+   "Sid": "SeeEverythingEc2AndMetrics",
    "Effect": "Allow",
    "Action": [
     "ec2:Describe*",
-    "cloudwatch:GetMetricData",
-    "cloudwatch:GetMetricStatistics",
-    "cloudwatch:ListMetrics",
-    "cloudwatch:DescribeAlarms"
+    "ec2:GetConsoleOutput",
+    "ec2:GetConsoleScreenshot",
+    "cloudwatch:*",
+    "logs:*"
    ],
    "Resource": "*"
   },
   {
-   "Sid": "SeeSsmState",
+   "Sid": "ManageMusePalServer",
    "Effect": "Allow",
    "Action": [
-    "ssm:DescribeInstanceInformation",
-    "ssm:DescribeInstanceProperties",
-    "ssm:ListCommands",
-    "ssm:ListCommandInvocations",
-    "ssm:GetCommandInvocation",
-    "ssm:ListDocuments",
-    "ssm:DescribeDocument",
-    "ssm:GetDocument",
-    "ssm:DescribeSessions",
-    "ssm:GetConnectionStatus"
+    "ec2:StartInstances",
+    "ec2:StopInstances",
+    "ec2:RebootInstances",
+    "ec2:CreateTags",
+    "ec2:DeleteTags",
+    "ec2:AuthorizeSecurityGroupIngress",
+    "ec2:RevokeSecurityGroupIngress",
+    "ec2:AuthorizeSecurityGroupEgress",
+    "ec2:RevokeSecurityGroupEgress",
+    "ec2:ModifySecurityGroupRules",
+    "ec2-instance-connect:SendSSHPublicKey"
    ],
    "Resource": "*"
   },
   {
-   "Sid": "RunOnlyMusePalDocuments",
+   "Sid": "FullSsmIncludingRootShellAndMusePalSecrets",
    "Effect": "Allow",
-   "Action": "ssm:SendCommand",
-   "Resource": [
-    "arn:aws:ec2:us-east-1:<ACCOUNT_ID>:instance/<INSTANCE_ID>",
-    "arn:aws:ssm:us-east-1:<ACCOUNT_ID>:document/MusePal-*"
-   ]
-  },
-  {
-   "Sid": "CancelOwnCommands",
-   "Effect": "Allow",
-   "Action": "ssm:CancelCommand",
+   "Action": [
+    "ssm:*",
+    "ssmmessages:*",
+    "ec2messages:*"
+   ],
    "Resource": "*"
   },
   {
-   "Sid": "StagingTunnelOnly",
+   "Sid": "DecryptSecretsViaSsm",
    "Effect": "Allow",
-   "Action": "ssm:StartSession",
-   "Resource": [
-    "arn:aws:ec2:us-east-1:<ACCOUNT_ID>:instance/<INSTANCE_ID>",
-    "arn:aws:ssm:us-east-1:<ACCOUNT_ID>:document/MusePal-StagingTunnel"
+   "Action": [
+    "kms:Decrypt",
+    "kms:Encrypt",
+    "kms:GenerateDataKey",
+    "kms:DescribeKey"
    ],
+   "Resource": "*",
    "Condition": {
-    "BoolIfExists": {
-     "ssm:SessionDocumentAccessCheck": "true"
+    "StringEquals": {
+     "kms:ViaService": "ssm.us-east-1.amazonaws.com"
     }
    }
   },
   {
-   "Sid": "EndSessions",
+   "Sid": "FullSongBucket",
    "Effect": "Allow",
-   "Action": [
-    "ssm:TerminateSession",
-    "ssm:ResumeSession"
-   ],
-   "Resource": "arn:aws:ssm:us-east-1:<ACCOUNT_ID>:session/*"
+   "Action": "s3:*",
+   "Resource": [
+    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>",
+    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/*"
+   ]
   },
   {
-   "Sid": "ListSongBucket",
+   "Sid": "ListBucketsInConsole",
    "Effect": "Allow",
    "Action": [
-    "s3:ListBucket",
+    "s3:ListAllMyBuckets",
     "s3:GetBucketLocation"
    ],
-   "Resource": "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>"
-  },
-  {
-   "Sid": "ReadSongsMetaRecordingsExperiments",
-   "Effect": "Allow",
-   "Action": "s3:GetObject",
-   "Resource": [
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/songs/*",
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/meta/*",
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/hums/*",
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/jobs/*",
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/experiments/*",
-    "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/dev/*"
-   ]
-  },
-  {
-   "Sid": "WriteOnlyDevPrefix",
-   "Effect": "Allow",
-   "Action": [
-    "s3:PutObject",
-    "s3:DeleteObject"
-   ],
-   "Resource": "arn:aws:s3:::musepal-songs-<ACCOUNT_ID>/dev/*"
-  },
-  {
-   "Sid": "ListAllBucketsInConsole",
-   "Effect": "Allow",
-   "Action": "s3:ListAllMyBuckets",
    "Resource": "*"
   },
   {
-   "Sid": "ReadLogs",
+   "Sid": "FullIot",
    "Effect": "Allow",
    "Action": [
-    "logs:DescribeLogGroups",
-    "logs:DescribeLogStreams",
-    "logs:GetLogEvents",
-    "logs:FilterLogEvents",
-    "logs:StartQuery",
-    "logs:GetQueryResults",
-    "logs:StopQuery"
+    "iot:*"
    ],
    "Resource": "*"
   },
   {
-   "Sid": "ReadIotConfig",
-   "Effect": "Allow",
-   "Action": [
-    "iot:Describe*",
-    "iot:List*",
-    "iot:GetPolicy",
-    "iot:GetPolicyVersion",
-    "iot:GetEffectivePolicies",
-    "iot:GetTopicRule",
-    "iot:GetRegistrationCode",
-    "iot:GetIndexingConfiguration"
-   ],
-   "Resource": "*"
-  },
-  {
-   "Sid": "MqttTestClientConnect",
-   "Effect": "Allow",
-   "Action": "iot:Connect",
-   "Resource": [
-    "arn:aws:iot:us-east-1:<ACCOUNT_ID>:client/iotconsole-*",
-    "arn:aws:iot:us-east-1:<ACCOUNT_ID>:client/dev-*"
-   ]
-  },
-  {
-   "Sid": "MqttWatchAllMusePalTopics",
-   "Effect": "Allow",
-   "Action": [
-    "iot:Subscribe"
-   ],
-   "Resource": "arn:aws:iot:us-east-1:<ACCOUNT_ID>:topicfilter/musepal/*"
-  },
-  {
-   "Sid": "MqttReceive",
-   "Effect": "Allow",
-   "Action": [
-    "iot:Receive"
-   ],
-   "Resource": "arn:aws:iot:us-east-1:<ACCOUNT_ID>:topic/musepal/*"
-  },
-  {
-   "Sid": "MqttPublishTestDeviceOnly",
-   "Effect": "Allow",
-   "Action": "iot:Publish",
-   "Resource": "arn:aws:iot:us-east-1:<ACCOUNT_ID>:topic/musepal/test-001/*"
-  },
-  {
-   "Sid": "NeverSecretsOrAdmin",
+   "Sid": "OwnerOnlyThings",
    "Effect": "Deny",
    "Action": [
-    "ssm:GetParameter",
-    "ssm:GetParameters",
-    "ssm:GetParametersByPath",
-    "ssm:PutParameter",
-    "ssm:DeleteParameter",
-    "ssm:DeleteParameters",
-    "kms:Decrypt",
     "iam:*",
     "organizations:*",
     "account:*",
-    "ec2:ModifyInstanceAttribute",
-    "ec2:AuthorizeSecurityGroupIngress",
-    "ec2:AuthorizeSecurityGroupEgress",
-    "ec2:RevokeSecurityGroupIngress",
+    "aws-portal:*",
+    "billing:*",
+    "ce:*",
+    "budgets:*",
+    "payments:*",
+    "tax:*",
+    "purchase-orders:*",
+    "invoicing:*",
+    "freetier:*",
+    "servicequotas:*",
+    "support:*",
     "ec2:RunInstances",
     "ec2:TerminateInstances",
-    "ec2:StopInstances",
-    "iot:CreateKeysAndCertificate",
-    "iot:UpdateCertificate",
-    "iot:DeleteCertificate",
-    "iot:CreatePolicy",
-    "iot:CreatePolicyVersion",
-    "iot:AttachPolicy",
-    "iot:DetachPolicy",
-    "iot:DeleteThing"
+    "ec2:ModifyInstanceAttribute",
+    "s3:DeleteBucket",
+    "s3:PutBucketPolicy",
+    "s3:DeleteBucketPolicy",
+    "s3:PutBucketAcl",
+    "s3:PutBucketPublicAccessBlock"
    ],
    "Resource": "*"
   }
