@@ -313,6 +313,15 @@ class McpClient:
         result = self._rpc("tools/call", {"name": name, "arguments": arguments}, timeout,
                            refresh_and_retry=not can_spend)
         data = result.get("structuredContent")
+        if result.get("isError"):
+            # Log why Suno refused a tool call (code/message only, never credentials).
+            import logging
+            detail = data if isinstance(data, dict) else [p.get("text", "")[:300] for p in result.get("content", [])
+                                                         if isinstance(p, dict)]
+            if isinstance(detail, dict):
+                detail = {k: detail[k] for k in ("code", "error", "message", "reason", "detail") if k in detail}
+            logging.getLogger("musepal.suno").warning("tool %s isError=%s detail=%s", name,
+                                                      result.get("isError"), str(detail)[:500])
         if data is None:
             try:
                 data = next(json.loads(part["text"]) for part in result["content"] if part["type"] == "text")
@@ -321,5 +330,7 @@ class McpClient:
         if not isinstance(data, dict):
             raise SunoError("suno_mcp_response")
         if result.get("isError") or ("code" in data and "error" in data):
+            if data.get("code") == "not_ready":  # source upload still finishing: nothing was created, safe to retry
+                raise SunoError("suno_not_ready")
             raise SunoError(safe_error(data))
         return data

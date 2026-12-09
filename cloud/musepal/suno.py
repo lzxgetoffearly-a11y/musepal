@@ -116,7 +116,14 @@ class SunoGenerator:
             client = McpClient(http, TokenFile(self.token_file.expanduser(), http))
 
             def call(name: str, args: dict, limit=20) -> dict:
-                return client.call(name, args, timeout=remaining(limit))
+                for attempt in range(10):
+                    try:
+                        return client.call(name, args, timeout=remaining(limit))
+                    except SunoError as busy:
+                        # rate_limited is refused before processing (no credit used), so resending is safe.
+                        if busy.code != "suno_rate_limited" or attempt == 9:
+                            raise
+                        time.sleep(remaining(4))
 
             def credit_snapshot() -> dict[str, int]:
                 # Best effort; never treat missing statistics as evidence of no spend.
@@ -163,7 +170,14 @@ class SunoGenerator:
                         params=params, idempotency_key=args["idempotency_key"])
                 before = time.monotonic()
                 try:
-                    cover = call("audio-covers-create", args)
+                    for attempt in range(30):  # Suno answers not_ready while the uploaded source is finishing
+                        try:
+                            cover = call("audio-covers-create", args)
+                            break
+                        except SunoError as busy:
+                            if busy.code != "suno_not_ready" or attempt == 29:
+                                raise
+                            time.sleep(remaining(3))
                     _check_clip(cover, "suno_generation_failed")
                     clip_ids = cover.get("clip_ids") or [_clip_id(cover)]
                     if not isinstance(clip_ids, list) or any(not isinstance(i, str) or not i for i in clip_ids):

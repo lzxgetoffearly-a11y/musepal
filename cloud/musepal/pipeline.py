@@ -47,7 +47,7 @@ class SongOutput:
 
 def creation_title(when: datetime) -> str:
     local = when.astimezone(ZoneInfo("America/New_York"))
-    return f"我的旋律 · {local.month}月{local.day}日 {local:%H:%M}"
+    return f"My melody · {local:%b} {local.day}, {local:%H:%M}"
 
 
 def to_device_wav(src: str, dst: str, peak: float = 0.9) -> float:

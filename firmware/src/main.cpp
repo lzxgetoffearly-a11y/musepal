@@ -16,6 +16,7 @@
 #include <WiFiClientSecure.h>
 #include <Wire.h>
 #include <driver/i2s.h>
+#include <esp_core_dump.h>
 #include <Adafruit_NeoTrellis.h>
 #include <Adafruit_seesaw.h>
 #include "pins.h"
@@ -26,12 +27,18 @@
 #define HAVE_IOT 1
 #endif
 
-#define FW_VERSION "0.3.1-demo"
+#define FW_VERSION "0.3.9-demo"
 
 static const i2s_port_t I2S_SPK = I2S_NUM_0;
 static const i2s_port_t I2S_MIC = I2S_NUM_1;
-static constexpr int SPK_DMA_COUNT = 8;
-static constexpr int SPK_DMA_FRAMES = 128;
+static constexpr int SPK_DMA_COUNT = 16;
+static constexpr int SPK_DMA_FRAMES = 256;  // 16 x 256 frames = 256 ms of slack against I2C stalls
+static constexpr int MAX_AMP_PEAK = 6000;  // amp peak limit while the speaker runs from the 3V pin
+// Crash breadcrumbs survive a panic reset (not a power loss): which step of playback ran last.
+RTC_NOINIT_ATTR static uint32_t g_crumbMagic, g_crumbStep, g_crumbPos;
+#define CRUMB(step) do { g_crumbStep = (step); g_crumbPos = pos; } while (0)
+static int g_hpHz = 0;  // serial "H<n>": high-pass cutoff for songs (0 = off)
+static int g_dbg = 0;  // serial "D<n>": 0 normal, 1 send silence to amp, 2 skip I2S (delay), 3 no knob/keypad polling
 static const int MAX_REC_S = 12;
 static const int MIN_REC_MS = 1500;
 static const int SHORT_PRESS_MS = 400;  // released sooner = replay, held longer = record
@@ -508,36 +515,94 @@ static bool playSong(const String &songId, uint32_t colour = PLAY) {
     return false;
   }
   float totalS = dataLen / 2.0f / SAMPLE_RATE;
-  Serial.printf("playing %s: %.1f s\n", songId.c_str(), totalS);
 
-  const int N = 512;
-  int16_t in[N], out[N * 2];
-  uint32_t left = dataLen;
+  // Download the whole song into PSRAM first, then play with the radio idle. Streaming straight to
+  // I2S while Wi-Fi receives left the speaker silent on the demo board even though beeps worked.
+  int16_t *pcm = (int16_t *)ps_malloc(dataLen);
+  uint32_t got = 0;
+  if (pcm) {
+    uint32_t t0 = millis();
+    while (got < dataLen) {
+      uint32_t want = min((uint32_t)4096, dataLen - got);
+      if (!readExact(s, (uint8_t *)pcm + got, want)) break;
+      got += want;
+      spinner(colour, millis());
+    }
+    http.end();
+    Serial.printf("downloaded %u of %u bytes in %lu ms\n", (unsigned)got, (unsigned)dataLen, millis() - t0);
+    if (got < 2) { free(pcm); return false; }
+  } else {
+    Serial.println("PSRAM allocation failed; streaming instead");
+  }
+
+  int16_t peakIn = 0, peakOut = 0;
+  for (uint32_t i = 0; pcm && i < got / 2; i++) peakIn = max(peakIn, (int16_t)abs(pcm[i]));
+  Serial.printf("playing %s: %.1f s, volume %d, peak in %d\n", songId.c_str(), totalS, g_volume, peakIn);
+
+  // Static, not on the stack: the 8 KB loop stack overflowed here ("Stack canary watchpoint triggered").
+  static const int N = 512;
+  static int16_t in[N], out[N * 2];
+  uint32_t left = pcm ? got : dataLen, pos = 0;
   bool skipped = false;
   bool audioOk = true;
+  uint32_t lastReport = millis();
+  float hpA = g_hpHz > 0 ? 1.0f / (1.0f + 2.0f * PI * g_hpHz / SAMPLE_RATE) : 0, hpX = 0, hpY = 0;
+  g_crumbMagic = 0xC0FFEE;
+  Serial.printf("debug mode %d\n", g_dbg);
   while (left >= 2) {
     size_t want = min((uint32_t)(N * 2), left & ~1u);
-    if (!readExact(s, (uint8_t *)in, want)) break;
+    CRUMB(1);
+    if (pcm) memcpy(in, (uint8_t *)pcm + pos, want);
+    else if (!readExact(s, (uint8_t *)in, want)) break;
     int frames = want / 2;
+    CRUMB(2);
     float g = (g_volume / 100.0f) * (g_volume / 100.0f);  // perceptual curve
-    for (int i = 0; i < frames; i++) out[2 * i] = out[2 * i + 1] = (int16_t)(in[i] * g);
-    audioOk = writeSpeaker(out, frames);
+    if (g_dbg == 1) g = 0;
+    // Keep peaks near the beep level the board is known to handle (big peaks reset it on weak 3V power).
+    for (int i = 0; i < frames; i++) {
+      float x = in[i];
+      if (hpA > 0) { hpY = hpA * (hpY + x - hpX); hpX = x; x = hpY; }
+      int16_t v = (int16_t)constrain(x * g, -32767.0f, 32767.0f);
+      out[2 * i] = out[2 * i + 1] = v;
+      peakOut = max(peakOut, (int16_t)abs(v));
+    }
+    CRUMB(3);
+    if (g_dbg == 2) delay(frames * 1000 / SAMPLE_RATE);
+    else audioOk = writeSpeaker(out, frames);
     if (!audioOk) break;
-    left -= want;
-    pollVolume();
-    spinner(colour, millis());
-    discardKeyboard();
-    if (knobDown()) { skipped = true; break; }  // press to stop
+    left -= want; pos += want;
+    CRUMB(4);
+    if (millis() - lastReport >= 1000) {
+      lastReport = millis();
+      Serial.printf("  t=%.1f s  peak to amp %d (beep is about %d)\n", pos / 2.0f / SAMPLE_RATE, peakOut, 80 * g_volume);
+      peakOut = 0;
+    }
+    if (g_dbg == 3) continue;
+    // I2C to the knob/keypad is slow (and sometimes errors); doing it every 32 ms chunk starved the amp
+    // and turned the song into buzzing. Poll the knob every 100 ms, animate the keypad every 250 ms.
+    static uint32_t lastKnob = 0, lastLed = 0;
+    if (millis() - lastKnob >= 100) {
+      lastKnob = millis();
+      CRUMB(5);
+      pollVolume();
+      CRUMB(7);
+      if (knobDown()) { skipped = true; break; }  // press to stop
+    }
+    if (millis() - lastLed >= 250) { lastLed = millis(); CRUMB(6); spinner(colour, millis()); }
   }
-  http.end();
+  discardKeyboard();
+  CRUMB(8);
+  if (pcm) free(pcm); else http.end();
   if (skipped) i2s_zero_dma_buffer(I2S_SPK);
   else if (audioOk) audioOk = drainSpeaker();
-  float playedS = (dataLen - left) / 2.0f / SAMPLE_RATE;
+  float playedS = (pos) / 2.0f / SAMPLE_RATE;
+  if (!pcm) playedS = (dataLen - left) / 2.0f / SAMPLE_RATE;
   if (skipped) Serial.printf("play end: stopped by knob at %.1f of %.1f s\n", playedS, totalS);
   else if (!audioOk || left >= 2) Serial.printf("play end: CUT OFF (%s) at %.1f of %.1f s\n", audioOk ? "network" : "I2S", playedS, totalS);
   else Serial.printf("play end: finished (%.1f s)\n", totalS);
   if (skipped) { while (knobDown()) delay(10); }
-  return skipped || (audioOk && left == 0);
+  g_crumbMagic = 0;
+  return skipped || (audioOk && left < 2);
 }
 
 // Heartbeat: tells the server we are online (shows in GET /v1/devices/{id}).
@@ -599,12 +664,33 @@ static void connectWifi() {
   WiFi.disconnect(true);
 }
 
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);  // HTTP + TLS + audio buffers need more than the default 8 KB
+
 void setup() {
   Serial.begin(115200);
   uint32_t w0 = millis();
   while (!Serial && millis() - w0 < 8000) delay(10);  // give a serial monitor time to attach
   delay(300);
   Serial.printf("\nMusePal firmware %s  device=%s  server=%s\n", FW_VERSION, DEVICE_ID, API_BASE);
+  {
+    static const char *names[] = {"unknown", "power-on", "external pin", "software", "PANIC (crash)", "interrupt watchdog",
+                                  "task watchdog", "other watchdog", "deep sleep", "BROWNOUT (power dip)", "SDIO"};
+    int r = (int)esp_reset_reason();
+    Serial.printf("last reset reason: %s\n", r >= 0 && r < 11 ? names[r] : "?");
+    if (g_crumbMagic == 0xC0FFEE)
+      Serial.printf("crash breadcrumb: playback step %u at byte %u\n", (unsigned)g_crumbStep, (unsigned)g_crumbPos);
+    g_crumbMagic = 0;
+    if (r == ESP_RST_PANIC || r == ESP_RST_TASK_WDT || r == ESP_RST_INT_WDT || r == ESP_RST_WDT) {
+      esp_core_dump_summary_t *sum = (esp_core_dump_summary_t *)malloc(sizeof(esp_core_dump_summary_t));
+      if (sum && esp_core_dump_get_summary(sum) == ESP_OK) {
+        Serial.printf("crash dump: task %s pc 0x%08x cause %u vaddr 0x%08x\nbacktrace:", sum->exc_task,
+                      (unsigned)sum->exc_pc, (unsigned)sum->ex_info.exc_cause, (unsigned)sum->ex_info.exc_vaddr);
+        for (uint32_t i = 0; i < sum->exc_bt_info.depth && i < 16; i++) Serial.printf(" 0x%08x", (unsigned)sum->exc_bt_info.bt[i]);
+        Serial.println();
+      } else Serial.println("crash dump: none readable");
+      free(sum);
+    }
+  }
 #ifdef PIN_I2C_POWER
   pinMode(PIN_I2C_POWER, OUTPUT);
   digitalWrite(PIN_I2C_POWER, HIGH);
@@ -683,8 +769,31 @@ static void checkPending() {
 void loop() {
   static uint32_t lastBeat = 0;
   if (Serial.available()) {
-    if (Serial.read() == 'T') beep(1000, 500);  // check the amp and speaker without using a song
-    else printStatus();
+    int c = Serial.read();
+    if (c == 'T') beep(1000, 500);  // check the amp and speaker without using a song
+    else if (c == 'L') {            // 2 s tone as loud as a song at this volume (no network)
+      int16_t pcm[SPK_DMA_FRAMES * 2];
+      float ph = 0, amp = 30000.0f * (g_volume / 100.0f) * (g_volume / 100.0f);
+      Serial.printf("loud tone: amplitude %.0f\n", amp);
+      for (int done = 0; done < SAMPLE_RATE * 2; done += SPK_DMA_FRAMES) {
+        for (int i = 0; i < SPK_DMA_FRAMES; i++) {
+          int16_t v = (int16_t)(amp * sinf(ph)); ph += 2 * PI * 440 / SAMPLE_RATE; if (ph > 2 * PI) ph -= 2 * PI;
+          pcm[2 * i] = pcm[2 * i + 1] = v;
+        }
+        if (!writeSpeaker(pcm, SPK_DMA_FRAMES)) break;
+      }
+      drainSpeaker();
+    } else if (c == 'P') {  // "P" replays the last song, "P<song id>" plays that one
+      String id = Serial.readStringUntil('\n'); id.trim();
+      if (id.isEmpty()) id = g_lastSong;
+      if (id.isEmpty()) Serial.println("no song yet");
+      else { g_lastSong = id; playSong(id); }
+    } else if (c == 'V' || c == 'G') {
+      String arg = Serial.readStringUntil('\n'); arg.trim();
+      g_volume = constrain((int)arg.toInt(), 0, 100); Serial.printf("set volume '%s' -> %d\n", arg.c_str(), g_volume);
+    } else if (c == 'H') { g_hpHz = Serial.readStringUntil('\n').toInt(); Serial.printf("high-pass %d Hz\n", g_hpHz);
+    } else if (c == 'D') { g_dbg = Serial.readStringUntil('\n').toInt(); Serial.printf("debug mode %d\n", g_dbg);
+    } else if (c != '\n' && c != '\r') printStatus();
   }
   if (WiFi.status() == WL_CONNECTED && millis() - lastBeat > 60000) { lastBeat = millis(); reportStatus(); }
   pollVolume();

@@ -106,7 +106,7 @@ def test_suno_server_to_board_and_parent(monkeypatch, tmp_path):
     app_headers = {"X-App-Token": os.environ["MUSEPAL_APP_TOKEN"]}
     playlist = c.get("/v1/songs", headers=app_headers, params={"device_id": "suno-test"}).json()["items"]
     assert playlist[0]["song_id"] == sid
-    assert playlist[0]["title"].startswith("我的旋律 · ")
+    assert playlist[0]["title"].startswith("My melody · ")
     parent_mp3 = c.get(f"/v1/songs/{sid}/audio?format=mp3", headers=app_headers)
     assert parent_mp3.status_code == 200 and parent_mp3.content == mcp.audio
     meta = next(m for m in srv.store.list_json("meta/songs/") if m["song_id"] == sid)

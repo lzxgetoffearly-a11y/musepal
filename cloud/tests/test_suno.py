@@ -213,7 +213,7 @@ def test_provider_choice_and_creation_title(monkeypatch):
     monkeypatch.setenv("GENERATOR", "suno")
     assert get_generator().name == "suno"
     assert get_generator("fake").name == "fake"
-    assert creation_title(datetime(2026, 12, 8, 22, 50, tzinfo=timezone.utc)) == "我的旋律 · 12月8日 17:50"
+    assert creation_title(datetime(2026, 12, 8, 22, 50, tzinfo=timezone.utc)) == "My melody · Dec 8, 17:50"
 
 
 def test_expired_token_refresh_and_rotated_token_persistence(tmp_path):

@@ -2,9 +2,9 @@
 const $ = id => document.getElementById(id);
 const audio = document.querySelector("audio");
 const dialog = $("dialog");
-const titles = {queued:"等待处理", processing:"处理中", transcribe:"分析旋律", render:"编配旋律",
-  generate:"准备生成", fal_queue:"等待 AI 生成", generating:"正在生成", suno_upload:"上传成人录音",
-  suno_download:"下载歌曲", download_approval_required:"等待下载授权", encode:"转换音频", done:"已完成", failed:"生成失败"};
+const titles = {queued:"Queued", processing:"Processing", transcribe:"Analyzing melody", render:"Arranging melody",
+  generate:"Preparing", fal_queue:"Waiting for AI", generating:"Generating song", suno_upload:"Uploading recording",
+  suno_download:"Downloading song", download_approval_required:"Waiting for download approval", encode:"Converting audio", done:"Done", failed:"Failed"};
 let device = localStorage.getItem("musepal_device") || "musepal-001";
 let token = localStorage.getItem("musepal_app_token") || "";
 let session = 0, selection = 0, timer, audioUrl, lastSongs, saving = false;
@@ -32,13 +32,13 @@ async function request(path, options = {}, current = session) {
   const response = await fetch(path, {...options, headers: {
     ...(token && {"X-App-Token":token}), ...options.headers
   }});
-  if (current !== session) throw new Error("连接已切换");
+  if (current !== session) throw new Error("Connection changed");
   if (response.status === 401) {
     token = "";
     localStorage.removeItem("musepal_app_token");
-    configure("令牌不对，请重新输入。");
+    configure("Wrong token. Please try again.");
   }
-  if (!response.ok) throw Object.assign(new Error("请求失败（" + response.status + "）"), {status:response.status});
+  if (!response.ok) throw Object.assign(new Error("Request failed (" + response.status + ")"), {status:response.status});
   return response;
 }
 const devicePath = () => "/v1/devices/" + encodeURIComponent(device);
@@ -56,23 +56,23 @@ function renderSongs(items) {
     button.className = "song";
     const info = element("span", "");
     const seconds = Math.max(0, Math.round(song.duration_s));
-    info.append(element("b", song.title), element("small", new Date(song.created_at).toLocaleString("zh-CN")
+    info.append(element("b", song.title), element("small", new Date(song.created_at).toLocaleString("en-US")
       + " · " + Math.floor(seconds/60) + ":" + String(seconds%60).padStart(2,"0")));
     const play = element("span","▶");
     play.className = "play";
     button.append(info, play);
-    button.setAttribute("aria-label","播放 " + song.title);
+    button.setAttribute("aria-label","Play " + song.title);
     button.onclick = () => playSong(song);
     return button;
   });
-  $("songs").replaceChildren(...(rows.length ? rows : [element("p","还没有歌曲。用设备哼唱后，新歌会出现在这里。")]));
+  $("songs").replaceChildren(...(rows.length ? rows : [element("p","No songs yet. Hum into the device and new songs will appear here.")]));
 }
 function safetyText(safety) {
-  if (!safety) return "暂无安全检查记录";
-  if (safety.lyrics_ok === false || safety.asr_ok === false) return "安全检查未通过";
-  if (safety.asr === "error") return "人声识别失败";
-  if (safety.lyrics_ok === true && safety.asr_ok === true) return "歌词和人声检查通过";
-  return "安全检查记录不完整";
+  if (!safety) return "No safety check record";
+  if (safety.lyrics_ok === false || safety.asr_ok === false) return "Safety check failed";
+  if (safety.asr === "error") return "Vocal recognition failed";
+  if (safety.lyrics_ok === true && safety.asr_ok === true) return "Lyrics and vocals passed safety checks";
+  return "Safety check record incomplete";
 }
 async function playSong(song) {
   clearPlayer();
@@ -81,7 +81,7 @@ async function playSong(song) {
   $("title").textContent = song.title;
   $("playMessage").textContent = "";
   $("music").textContent = [song.key, song.bpm && Math.round(song.bpm) + " BPM"].filter(Boolean).join(" · ");
-  $("lyrics").textContent = song.lyrics || "暂无歌词";
+  $("lyrics").textContent = song.lyrics || "No lyrics";
   $("safety").textContent = safetyText(song.safety);
   const path = "/v1/songs/" + encodeURIComponent(song.song_id) + "/audio?format=";
   try {
@@ -98,7 +98,7 @@ async function playSong(song) {
     await audio.play();
   } catch (err) {
     if (selected === selection) $("playMessage").textContent = err.name === "NotAllowedError"
-      ? "请点击播放器的播放键。" : "音频播放失败，请重试。";
+      ? "Press the play button on the player." : "Playback failed. Please try again.";
   }
 }
 function renderJobs(items) {
@@ -107,7 +107,7 @@ function renderJobs(items) {
     row.className = "task";
     const stage = titles[job.stage] || titles[job.status] || job.status;
     const percent = Math.round(job.progress * 100);
-    row.append(element("small", new Date(job.created_at).toLocaleTimeString("zh-CN")
+    row.append(element("small", new Date(job.created_at).toLocaleTimeString("en-US")
       + " · " + stage + (job.error ? " · " + job.error : "")));
     if (["queued","processing"].includes(job.status)) {
       const bar = element("progress","");
@@ -117,7 +117,7 @@ function renderJobs(items) {
     }
     return row;
   });
-  $("jobs").replaceChildren(...(rows.length ? rows : [element("p","暂无生成任务")]));
+  $("jobs").replaceChildren(...(rows.length ? rows : [element("p","No creation jobs yet")]));
 }
 function showSettings(desired) {
   $("volume").value = desired.volume;
@@ -135,15 +135,15 @@ async function refresh(current) {
     if (current !== session) return;
     const r = board.reported;
     $("deviceName").textContent = device;
-    $("status").textContent = r.online ? "● 在线" : "○ 离线";
-    $("readings").textContent = "电量 " + r.battery + "% · 信号 " + r.rssi + " dBm · 固件 " + r.fw;
+    $("status").textContent = r.online ? "● Online" : "○ Offline";
+    $("readings").textContent = "Battery " + r.battery + "% · Signal " + r.rssi + " dBm · Firmware " + r.fw;
     if (!saving && version === settingVersion && !$("controls").contains(document.activeElement)) showSettings(board.desired);
     renderSongs(songs.items);
     renderJobs(jobs.items);
     $("dashboard").hidden = false;
     $("notice").textContent = "";
   } catch (err) {
-    if (current === session) $("notice").textContent = err.message + "，稍后自动重试。";
+    if (current === session) $("notice").textContent = err.message + ". Retrying shortly.";
   } finally {
     if (current === session) timer = setTimeout(() => refresh(current),5000);
   }
@@ -159,10 +159,10 @@ async function save(field, value) {
     const board = await response.json();
     if (current !== session) return;
     showSettings(board.desired);
-    $("saved").textContent = "设置已保存";
+    $("saved").textContent = "Settings saved";
   } catch (err) {
     if (current === session) {
-      $("saved").textContent = "保存失败，请重试。";
+      $("saved").textContent = "Save failed. Please try again.";
       const focus = document.activeElement;
       if ($("controls").contains(focus)) focus.blur();
     }
@@ -179,7 +179,7 @@ dialog.oncancel = e => e.preventDefault();
 $("connection").onsubmit = e => {
   e.preventDefault();
   device = $("device").value.trim();
-  if (!device) { $("authMessage").textContent = "请输入设备 ID。"; return; }
+  if (!device) { $("authMessage").textContent = "Please enter the device ID."; return; }
   token = $("token").value.trim();
   localStorage.setItem("musepal_device",device);
   localStorage.setItem("musepal_app_token",token);
@@ -188,7 +188,7 @@ $("connection").onsubmit = e => {
   $("controls").disabled = false;
   lastSongs = null;
   $("saved").textContent = "";
-  $("notice").textContent = "正在连接…";
+  $("notice").textContent = "Connecting…";
   refresh(++session);
 };
 if (token || localStorage.getItem("musepal_device")) refresh(session);

@@ -109,6 +109,13 @@ def build_firmware(stage, header, libdeps):
     subprocess.run([sys.executable, "-m", "platformio", "run", "-d", str(stage), "-e", "feather_s3"],
                    env=environment, check=True)
     image = build / "feather_s3" / "firmware.bin"
+    # Keep the last build (ELF for decoding crash backtraces). cloud/data is gitignored: it contains settings.
+    keep = ROOT / "cloud" / "data" / "demo" / "last-firmware.elf"
+    shutil.copyfile(build / "feather_s3" / "firmware.elf", keep)
+    keep.chmod(0o600)
+    keepbin = ROOT / "cloud" / "data" / "demo" / "last-firmware.bin"
+    shutil.copyfile(image, keepbin)
+    keepbin.chmod(0o600)
     with image.open("rb") as handle:
         if handle.read(1) != b"\xe9":
             raise ValueError("编译输出不是可用的 ESP32 应用镜像")

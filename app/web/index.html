@@ -1,31 +1,31 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#f7f5ed"><title>MusePal · 家长音乐室</title>
-  <link rel="stylesheet" href="style.css"><script src="app.js" defer></script>
+  <meta name="theme-color" content="#f7f5ed"><title>MusePal · Parent Music Room</title>
+  <link rel="stylesheet" href="style.css?v=en1"><script src="app.js?v=en1" defer></script>
 </head>
 <body>
-<header><div class="brand"><i aria-hidden="true">♫</i> MusePal</div><button id="connect">连接设置</button></header>
+<header><div class="brand"><i aria-hidden="true">♫</i> MusePal</div><button id="connect">Connection</button></header>
 <main>
-  <h1>家庭音乐室</h1>
+  <h1>Family Music Room</h1>
   <p id="notice" role="status"></p>
   <div class="layout" id="dashboard" hidden>
     <div>
-      <section class="collection"><h2>我的歌单</h2><div id="songs"></div></section>
-      <section id="player" hidden><h2 id="title"></h2><audio controls preload="none"></audio><p id="playMessage" role="status"></p><details><summary>歌曲详情</summary><p id="music"></p><p id="safety"></p><p id="lyrics"></p></details></section>
-      <section><h2>生成进度</h2><div id="jobs"></div></section>
+      <section class="collection"><h2>My Songs</h2><div id="songs"></div></section>
+      <section id="player" hidden><h2 id="title"></h2><audio controls preload="none"></audio><p id="playMessage" role="status"></p><details><summary>Song details</summary><p id="music"></p><p id="safety"></p><p id="lyrics"></p></details></section>
+      <section><h2>Creation Progress</h2><div id="jobs"></div></section>
     </div>
-    <aside><section><h2>我的设备</h2><b id="deviceName"></b><p id="status"></p><p id="readings"></p></section>
-    <section><h2>播放设置</h2><fieldset id="controls">
-      <label for="volume">音量 <output id="level" for="volume"></output></label><input id="volume" type="range" min="0" max="100">
-      <label for="mode">设备模式</label><select id="mode"><option value="play">自由演奏</option><option value="hum">哼唱创作</option><option value="sleep">休眠</option></select>
-      <label id="vocalRow" hidden><input type="checkbox" id="vocals"> 生成人声</label>
+    <aside><section><h2>My Device</h2><b id="deviceName"></b><p id="status"></p><p id="readings"></p></section>
+    <section><h2>Playback Settings</h2><fieldset id="controls">
+      <label for="volume">Volume <output id="level" for="volume"></output></label><input id="volume" type="range" min="0" max="100">
+      <label for="mode">Device mode</label><select id="mode"><option value="play">Free play</option><option value="hum">Hum to create</option><option value="sleep">Sleep</option></select>
+      <label id="vocalRow" hidden><input type="checkbox" id="vocals"> Generate vocals</label>
     </fieldset><p id="saved" role="status"></p></section></aside>
   </div>
 </main>
-<dialog id="dialog"><form id="connection"><h2>连接 MusePal</h2>
-<label for="device">设备 ID</label><input id="device" required autocomplete="off">
-<label for="token">家长令牌</label><input id="token" type="password" autocomplete="off"><small>使用本地无认证服务器时可留空。</small>
-<p id="authMessage" role="alert"></p><button class="primary">连接设备</button></form></dialog>
+<dialog id="dialog"><form id="connection"><h2>Connect MusePal</h2>
+<label for="device">Device ID</label><input id="device" required autocomplete="off">
+<label for="token">Parent token</label><input id="token" type="password" autocomplete="off"><small>Leave blank for a local server without authentication.</small>
+<p id="authMessage" role="alert"></p><button class="primary">Connect device</button></form></dialog>
 </body></html>

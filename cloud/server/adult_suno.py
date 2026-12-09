@@ -57,6 +57,7 @@ def trial_app(backend, data_dir: Path, web: Path, device: str):
     ready = data_dir / "arm-once"
     claimed = data_dir / "claimed"
     approval = data_dir / "approve-download"
+    preapproved_jobs: set[str] = set()  # trials armed with "download" in arm-once
     generator = SunoGenerator(model="v6-mini", duration=15, timeout_s=305)
 
     def run(job: dict, work: Path, info: dict, started: float) -> None:
@@ -76,6 +77,10 @@ def trial_app(backend, data_dir: Path, web: Path, device: str):
             log.info("%s %s", jid, stage)
 
         def approve(clip_id, remaining, wait_s) -> bool:
+            if job["job_id"] in preapproved_jobs:
+                # The operator armed this trial with "download": one official download was approved up front.
+                event("download_preapproved", {"clip_id": clip_id, "reported_balance": remaining})
+                return True
             event("download_approval_required", {"clip_id": clip_id, "reported_balance": remaining})
             job["stage"] = "download_approval_required"
             deadline = time.monotonic() + wait_s
@@ -148,12 +153,18 @@ def trial_app(backend, data_dir: Path, web: Path, device: str):
             raise HTTPException(409, "adult trial already used") from None
         with os.fdopen(fd, "w") as fp:
             fp.write(jid)
+        try:
+            preapproved = ready.read_text().strip().lower() == "download"
+        except OSError:
+            preapproved = False
         ready.unlink(missing_ok=True)
         work = data_dir / "work" / jid
         work.mkdir(mode=0o700, parents=True)
         (work / "hum.wav").write_bytes(data)
         job = {"job_id": jid, "device_id": device, "created_at": backend._now(),
                "status": backend.JobStatus.queued, "progress": 0.0, "generator": "suno_adult_once"}
+        if preapproved:
+            preapproved_jobs.add(jid)
         backend._jobs[jid] = job
         backend._device(device)
         backend._save_job(job)

@@ -48,7 +48,7 @@ cd musepal
 授权回调使用本机 8767，和后端 8768 分开。授权文件首次在 `cloud/data/demo/oauth/suno.json` 生成，目录权限 700，文件权限 600。重新授权可再次运行 `./demo.sh authorize`。使用 Suno 的会话及账号由持有人本人管理。
 
 1. 按 Ctrl+C 停掉彩排，用同一个 IP 启动 `./demo.sh adult --host "组员电脑IPv4"`。设备和家长沿用已配置的本机令牌，IP 和端口没变即可沿用固件。
-2. 账号持有人明确同意一次真实 Cover 后，在第二个终端运行 `touch cloud/data/demo/adult/arm-once`。成人长按旋钮唱一小句原创歌词，再松手。后端只接收指定设备的首个有效录音，资格用完即锁定。纯哼唱可能因 Suno 未识别歌词而在 Cover 前停止。
+2. 账号持有人明确同意一次真实 Cover 后，在第二个终端运行 `touch cloud/data/demo/adult/arm-once`。若同时同意这一次的官方下载（1 个下载额度），改用 `echo download > cloud/data/demo/adult/arm-once`，生成完成后会自动下载并送到板子，无需第 3 步。成人长按旋钮唱一小句原创歌词，再松手。后端只接收指定设备的首个有效录音，资格用完即锁定。纯哼唱可能因 Suno 未识别歌词而在 Cover 前停止。
 3. 家长页显示「等待下载授权」时，在 `cloud/data/demo/adult/work/` 内该任务的 `report.json` 查看 `download_approval_required` 事件和 `clip_id`。账号持有人明确同意一次官方下载后，运行 `printf '%s\n' "复制这里的 clip_id" > cloud/data/demo/adult/approve-download`。成品保存在 `cloud/data/demo/adult/store/`。用板子和家长页播放同一首歌。
 4. 演示后关闭服务，由账号持有人退出浏览器的 Suno 会话，并在组员电脑执行 `rm -f cloud/data/demo/oauth/suno.json cloud/data/demo/oauth/suno.lock` 清理本次本机凭据。清理本机文件后，后端需重新授权才能使用 Suno；网页账户内的连接授权由持有人在 Suno 管理。录音和报告仅保存在本机私有运行目录，按团队许可处理。
 
