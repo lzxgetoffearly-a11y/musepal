@@ -1,0 +1,31 @@
+{
+ "schemaVersion": "2.2",
+ "description": "MusePal: last N lines of the service log (read-only)",
+ "parameters": {
+  "env": {
+   "type": "String",
+   "description": "prod or staging",
+   "allowedValues": [
+    "staging",
+    "prod"
+   ]
+  },
+  "lines": {
+   "type": "String",
+   "default": "200",
+   "allowedPattern": "^[0-9]{1,4}$"
+  }
+ },
+ "mainSteps": [
+  {
+   "action": "aws:runShellScript",
+   "name": "run",
+   "inputs": {
+    "timeoutSeconds": "600",
+    "runCommand": [
+     "/usr/local/sbin/musepal-ops logs '{{env}}' '{{lines}}'"
+    ]
+   }
+  }
+ ]
+}

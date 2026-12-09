@@ -1,0 +1,16 @@
+[Unit]
+Description=MusePal API (production)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=musepal
+# /opt/musepal/current -> /opt/musepal/releases/<time>-<commit>, switched by musepal-ops
+WorkingDirectory=/opt/musepal/current/cloud
+EnvironmentFile=/etc/musepal/musepal.env
+ExecStart=/opt/musepal/current/cloud/.venv/bin/uvicorn server.app:app --host 127.0.0.1 --port 8000 --proxy-headers
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

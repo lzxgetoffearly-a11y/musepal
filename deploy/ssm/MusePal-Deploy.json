@@ -1,0 +1,31 @@
+{
+ "schemaVersion": "2.2",
+ "description": "MusePal: deploy a GitHub branch/tag/commit. prod only accepts commits on main with green CI.",
+ "parameters": {
+  "env": {
+   "type": "String",
+   "description": "prod or staging",
+   "allowedValues": [
+    "staging",
+    "prod"
+   ]
+  },
+  "ref": {
+   "type": "String",
+   "description": "branch, tag or commit",
+   "allowedPattern": "^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$"
+  }
+ },
+ "mainSteps": [
+  {
+   "action": "aws:runShellScript",
+   "name": "run",
+   "inputs": {
+    "timeoutSeconds": "3600",
+    "runCommand": [
+     "/usr/local/sbin/musepal-ops deploy '{{env}}' '{{ref}}'"
+    ]
+   }
+  }
+ ]
+}

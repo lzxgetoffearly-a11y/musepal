@@ -1,0 +1,26 @@
+{
+ "schemaVersion": "2.2",
+ "description": "MusePal: switch back to the previous release",
+ "parameters": {
+  "env": {
+   "type": "String",
+   "description": "prod or staging",
+   "allowedValues": [
+    "staging",
+    "prod"
+   ]
+  }
+ },
+ "mainSteps": [
+  {
+   "action": "aws:runShellScript",
+   "name": "run",
+   "inputs": {
+    "timeoutSeconds": "900",
+    "runCommand": [
+     "/usr/local/sbin/musepal-ops rollback '{{env}}'"
+    ]
+   }
+  }
+ ]
+}

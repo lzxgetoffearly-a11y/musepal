@@ -1,0 +1,31 @@
+{
+ "schemaVersion": "2.2",
+ "description": "MusePal: recent song jobs (read-only)",
+ "parameters": {
+  "env": {
+   "type": "String",
+   "description": "prod or staging",
+   "allowedValues": [
+    "staging",
+    "prod"
+   ]
+  },
+  "count": {
+   "type": "String",
+   "default": "10",
+   "allowedPattern": "^[0-9]{1,3}$"
+  }
+ },
+ "mainSteps": [
+  {
+   "action": "aws:runShellScript",
+   "name": "run",
+   "inputs": {
+    "timeoutSeconds": "600",
+    "runCommand": [
+     "/usr/local/sbin/musepal-ops jobs '{{env}}' '{{count}}'"
+    ]
+   }
+  }
+ ]
+}

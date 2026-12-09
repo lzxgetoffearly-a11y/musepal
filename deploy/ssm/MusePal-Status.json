@@ -1,0 +1,17 @@
+{
+ "schemaVersion": "2.2",
+ "description": "MusePal: service status, current/previous release, memory and disk (read-only)",
+ "parameters": {},
+ "mainSteps": [
+  {
+   "action": "aws:runShellScript",
+   "name": "run",
+   "inputs": {
+    "timeoutSeconds": "600",
+    "runCommand": [
+     "/usr/local/sbin/musepal-ops status"
+    ]
+   }
+  }
+ ]
+}

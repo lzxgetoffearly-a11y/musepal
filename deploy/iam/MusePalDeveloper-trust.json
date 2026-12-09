@@ -1,0 +1,21 @@
+{
+ "Version": "2012-10-17",
+ "Statement": [
+  {
+   "Sid": "DevelopersWithMfa",
+   "Effect": "Allow",
+   "Principal": {
+    "AWS": "arn:aws:iam::<ACCOUNT_ID>:root"
+   },
+   "Action": [
+    "sts:AssumeRole",
+    "sts:SetSourceIdentity"
+   ],
+   "Condition": {
+    "Bool": {
+     "aws:MultiFactorAuthPresent": "true"
+    }
+   }
+  }
+ ]
+}

@@ -1,6 +1,7 @@
 # MusePal 🎵
 
-**孩子对着板子哼一段旋律，几十秒后板子唱回一首完整的歌。**
+**孩子对着板子哼一段旋律，或者唱几句带词的歌，几十秒后板子唱回一首完整的歌。**
+孩子唱的词如果能可靠识别、并通过安全和隐私检查，会保留下来；否则用系统的儿童安全歌词。
 ESP32-S3 AIoT 音乐伙伴（课程期末项目）。
 
 ```
@@ -30,13 +31,13 @@ ESP32-S3 AIoT 音乐伙伴（课程期末项目）。
 |---|---|---|
 | `firmware/` | 板子固件（PlatformIO, Arduino-ESP32） | Zhixiang |
 | `selftest/` | 硬件自检固件（麦克风、喇叭、键盘、旋钮） | Zhixiang |
-| `cloud/musepal/` | 哼唱 → 歌的处理流水线（转写、歌词、渲染、生成） | Zhixiang |
-| `cloud/server/` | 真后端 API（FastAPI） | Zhixiang |
+| `cloud/musepal/` | 哼唱 → 歌的处理流水线（转写、歌词识别、渲染、生成） | Shilin（生成、歌词识别）、Simiao（`safety.py`） |
+| `cloud/server/` | 真后端 API（FastAPI） | Shilin |
 | `cloud/mock_server/` | 假数据服务器，接口与真后端一致，App 开发用 | Zhixiang |
-| `cloud/tests/` | 自动测试（含权限隔离测试） | Zhixiang |
+| `cloud/tests/` | 自动测试（含权限隔离测试） | Shilin |
 | `eval/` | 转写准确率评测 | Zhixiang |
-| `deploy/` | EC2 部署脚本、systemd、Caddy | Zhixiang |
-| `app/` | 家长端 App / 网页 | Simiao |
+| `deploy/` | EC2 部署脚本、systemd、Caddy（流程见 `docs/DEPLOY.md`） | Zhixiang（权限）、Shilin（部署） |
+| `app/` | 家长端网页 | Simiao |
 | `hardware/` | 外壳、BOM、交互规格、音效素材 | Shilin |
 | `docs/` | 接口文档、设计、工作日志 | 全员 |
 
@@ -100,6 +101,12 @@ deploy/deploy.sh
 - 服务器上的密钥（fal key、设备令牌、App 令牌）存在 AWS SSM Parameter Store（加密），由 EC2 的 IAM 角色在启动时读取；部署配置装在 `/etc/musepal/musepal.env`，只有 root 可读。
 - 孩子的哼唱录音、生成的歌不进仓库（`cloud/hums/`、`cloud/out/`、`cloud/data/` 已忽略）。
 
+**孩子的录音和歌词**
+- 原始录音只在我们自己的服务器上处理（扒谱 + 自建 faster-whisper 识别歌词），默认不发给任何外部服务；要发是单独的隐私决定，需要项目负责人书面同意。
+- 发给 AI（fal）的只有：重新合成的干净旋律 + 通过检查的歌词文字。
+- 识别出的歌词要先过：内容安全检查、隐私过滤（名字/电话/地址/学校/网址）、长度限制、可信度门槛；不过就用系统歌词。风格文字只来自服务器预设，家长输入的文字不进 AI。
+- 生成后再用语音识别检查唱出来的内容，不安全的歌不保存、不推给板子。
+
 **接口权限**
 - 设备令牌（`X-Device-Token`）：全部接口。
 - 家长 App 令牌（`X-App-Token`）：只能读歌、读写设置，**不能**上传哼唱或冒充板子上报。
@@ -112,6 +119,9 @@ deploy/deploy.sh
 - 安全组：只开 80/443；SSH 只对开发者 IP 开放。
 - 每台设备每天最多 30 首，防止刷 fal 费用。
 
+**开发者权限**
+- 开发者用 AWS 角色 `MusePalDeveloper`（临时凭据、强制 MFA），不给管理员权限、不给服务器 root shell；能看状态和日志、读歌曲数据、往 `dev/` 目录写实验结果、部署测试环境、发布 `main` 到正式环境、回滚。详见 `docs/DEPLOY.md`。
+
 **仓库权限**
 - `.github/CODEOWNERS`：每个目录有负责人，改别人的模块需要负责人审核。
 - CI（`.github/workflows/ci.yml`）只读权限，用占位密钥编译固件、跑测试，接触不到真实密钥。
@@ -120,8 +130,8 @@ deploy/deploy.sh
 
 | 成员 | 负责 |
 |---|---|
-| Zhixiang | 固件、后端与云、哼唱转写评测、内容安全、可靠性 |
-| Shilin | 外壳、BOM、交互规格、音效素材、评测数据 |
-| Simiao | 家长端 App、课程交付（报告 / PPT / 海报 / 演示视频） |
+| Zhixiang | 固件、AWS 账号与权限、密钥、代码审核 |
+| Shilin | 音乐生成优化、歌词识别、后端接口与测试、部署发布、期末材料主笔 |
+| Simiao | 儿童内容安全、家长端网页 |
 
 具体任务见 [docs/TEAM.md](docs/TEAM.md)。

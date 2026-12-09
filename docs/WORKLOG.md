@@ -255,3 +255,28 @@
 ## 19:35 固件 0.3.0 烧录 + 实测
 - 烧录板子 0.3.0，Austin 按 Reset 后实测：能正常出歌、叮咚提醒，串口 "play end: finished (24.6 s)"。Austin："应该还可以"。
 - 更新 TEAM.md（第三版，写入现状：速度、固件新功能）和 AGENTS.md（新模块、新字段、延迟说明），全部推 GitHub。
+
+## 2026-12-09 — 新需求规则 + 开发者权限前的基础设施检查
+
+- 按新需求（哼或唱歌词、识别歌词、按时间命名、家长管理、Shilin 独立开发部署）重写 AGENTS.md / docs/TEAM.md / README：
+  "用户文字不进 AI" 改为"识别出的歌词经格式整理、内容安全、隐私过滤、长度限制、可信度门槛后可进 AI"；原始录音默认只在自有服务器处理（faster-whisper）。
+- 本机 AWS 命令行登录过期，改用浏览器里已登录的控制台做只读检查；服务器通过 SSM Run Command 跑只读脚本（SSM 在线）。
+- 结果：t4g.small（ARM 2 核、1.8G 内存 + 2G swap、无 GPU），硬盘剩 12G；线上代码与 GitHub 最新一致；fluidsynth + FluidR3_GM 已装；faster-whisper 未装（建议 base int8）。
+  S3：12 首歌（24 文件 14MB）、12 份歌曲信息、11 段原始录音；任务 13 个在本机硬盘。
+- 问题：App Token 未创建；无 HTTPS / 正式网址；SSH 只放行旧 IP；无 CloudWatch 日志；未开 Identity Center；家长网页仍是占位页。
+- 权限方案（MusePalDeveloper：IAM 用户 + MFA + 角色临时凭据，SSM 固定文档部署/回滚/看日志，S3 dev/ 可写）已发给 Zhixiang，等确认后再配置。
+
+## 2026-12-09 01:00–01:20 UTC — 按 Zhixiang 的决定配置 Shilin 权限 + 测试环境
+- Zhixiang 决定：A 方案（独立 IAM 用户 + MFA + 临时凭据，不给管理员）；测试环境 8080 只走 SSM 端口转发、不对公网开；不开分支保护；Shilin 可读 hums/ 原始录音。
+- 服务器（全部通过 SSM Run Command，以 root 跑 `deploy/server/` 里的脚本）：
+  - 装 `/usr/local/sbin/musepal-ops`；建用户 `musepal-staging`、`/opt/musepal-staging`、`/etc/musepal/staging.env`（本地存储、无 MQTT、SSM 前缀 /musepal/staging、假生成器）。
+  - 修了 musepal-ops 两个 bug：① 没有任务文件时 grep 失败让 `set -o pipefail` 退出；② Python 环境先建在临时目录再改名，里面脚本的路径就错了 → 改成直接建在最终目录 + `.complete` 标记。
+  - bootstrap 不再复用 /opt/musepal/cloud/.venv（那个目录是 750，测试环境用户读不到）；共享环境放 /opt/musepal-venvs/<requirements 哈希>。
+  - 测试环境部署 main 成功：`staging active, LocalStore, songs 0`。
+  - 正式环境切换到"版本文件夹 + current 软链接"：先确认无任务，换 systemd 文件，`musepal-ops deploy prod main`（CI 全绿检查通过）→ `DEPLOYED`，健康检查 12 首歌，外网 /healthz 正常；旧的 /opt/musepal/cloud 留作备用，旧 service 文件备份在 /root/musepal-setup/。
+- AWS 控制台：
+  - SSM 文档 6 个：MusePal-Status / -Logs / -Jobs / -Deploy / -Rollback（命令）和 MusePal-StagingTunnel（端口转发会话，固定 8080）。用 MusePal-Logs 实测可用。
+  - 托管策略 `MusePalDeveloper`；角色 `MusePalDeveloper`（信任本账号 + 必须 MFA，1 小时）；组 `MusePalDevelopers`（内联策略：MFA 后才能切角色、自助改密码/绑 MFA；另挂 AWS 的 SignInLocalDevelopmentAccess 支持 `aws login`）；用户 `shilin`（无密码、无访问密钥）。
+  - 组策略的"没 MFA 什么都不能做"白名单加了 `sts:GetCallerIdentity` 和 `signin:*`（`aws login` 换凭据要用），仓库 deploy/iam/ 已同步。
+- 待 Zhixiang 自己做：给 shilin 开控制台登录并设初始密码（不经过 AI）；创建 /musepal/app_token；（可选）给测试环境单独的 fal key。
+- 仓库改动还在本地，等 Zhixiang 同意后再提交推送。

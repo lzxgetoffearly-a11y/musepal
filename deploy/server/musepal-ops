@@ -1,0 +1,151 @@
+#!/bin/bash
+# musepal-ops — the ONLY server commands developers can run. They reach it through the
+# SSM documents MusePal-* (deploy/ssm/), never through a shell. Installed root-owned at
+# /usr/local/sbin/musepal-ops by deploy/server/bootstrap.sh; only Zhixiang re-installs it.
+#
+#   musepal-ops status
+#   musepal-ops logs     <prod|staging> [lines]
+#   musepal-ops jobs     <prod|staging> [count]
+#   musepal-ops deploy   <prod|staging> <branch|tag|commit>
+#   musepal-ops rollback <prod|staging>
+#
+# Code comes from the public GitHub repo by commit. prod only accepts commits that are on
+# origin/main AND whose GitHub CI checks all passed. Each release lives in its own folder;
+# "current" and "previous" are symlinks, so rollback is a symlink swap + restart.
+set -euo pipefail
+umask 022
+REPO_URL=https://github.com/lzxgetoffearly-a11y/musepal.git
+GH_API=https://api.github.com/repos/lzxgetoffearly-a11y/musepal
+SRC=/opt/musepal-src
+VENVS=/opt/musepal-venvs
+KEEP=5
+
+cmd=${1:-}; env=${2:-}
+setenv() {
+  case "$1" in
+    prod)    ROOT=/opt/musepal;         SERVICE=musepal;         PORT=8000; RUNAS=musepal ;;
+    staging) ROOT=/opt/musepal-staging; SERVICE=musepal-staging; PORT=8080; RUNAS=musepal-staging ;;
+    *) echo "env must be prod or staging"; exit 2 ;;
+  esac
+  DATA=$ROOT/data
+}
+log()  { echo "[musepal-ops] $*"; logger -t musepal-ops -- "${env:-} $*" || true; }
+busy() { { grep -l -E '"status": *"(queued|processing)"' "$DATA"/work/*/job.json 2>/dev/null || true; } | wc -l; }
+wait_idle() {
+  local n
+  for _ in $(seq 1 60); do
+    n=$(busy); [ "$n" = 0 ] && return 0
+    log "waiting: $n song job(s) still running"; sleep 10
+  done
+  log "still busy after 10 minutes, nothing changed"; exit 3
+}
+healthy() { for _ in $(seq 1 30); do curl -fsS "http://127.0.0.1:$PORT/healthz" >/dev/null 2>&1 && return 0; sleep 2; done; return 1; }
+release_of() { local d; d=$(readlink -f "$ROOT/$1" 2>/dev/null || true); [ -n "$d" ] && [ -d "$d" ] && echo "$d"; }
+describe() { local d=$1; [ -f "$d/RELEASE" ] && tr '\n' ' ' < "$d/RELEASE" || basename "$d"; }
+
+status() {
+  for e in prod staging; do
+    setenv $e
+    local cur; cur=$(release_of current || true)
+    printf '%-8s service=%s health=%s jobs_running=%s\n' "$e" "$(systemctl is-active $SERVICE 2>/dev/null || true)" \
+      "$(curl -fsS -m 3 http://127.0.0.1:$PORT/healthz 2>/dev/null || echo down)" "$( [ -d "$DATA" ] && busy || echo -)"
+    printf '         current: %s\n' "$( [ -n "$cur" ] && describe "$cur" || echo none)"
+    local prev; prev=$(release_of previous || true)
+    printf '         previous: %s\n' "$( [ -n "$prev" ] && describe "$prev" || echo none)"
+  done
+  echo; free -m | head -2; df -h / | tail -1; uptime
+}
+
+logs() {
+  local n=${1:-200}; [[ "$n" =~ ^[0-9]{1,4}$ ]] || n=200
+  journalctl -u "$SERVICE" -n "$n" --no-pager -o short-iso
+  echo "--- deploy history ---"; journalctl -t musepal-ops -n 20 --no-pager -o short-iso | grep -E " $env " || true
+}
+
+jobs() {
+  local n=${1:-10}; [[ "$n" =~ ^[0-9]{1,3}$ ]] || n=10
+  python3 - "$DATA/work" "$n" <<'PY'
+import json, sys, pathlib
+root, n = pathlib.Path(sys.argv[1]), int(sys.argv[2])
+files = sorted(root.glob("*/job.json"), key=lambda p: p.stat().st_mtime, reverse=True)[:n]
+for f in files:
+    j = json.loads(f.read_text())
+    keep = {k: j.get(k) for k in ("job_id", "device_id", "status", "stage", "progress", "created_at", "song_id", "error")}
+    print(json.dumps(keep, ensure_ascii=False))
+if not files: print("no jobs")
+PY
+}
+
+fetch() {
+  if [ ! -d "$SRC/.git" ]; then git clone -q "$REPO_URL" "$SRC"; fi
+  git -C "$SRC" fetch -q --prune --tags origin '+refs/heads/*:refs/remotes/origin/*'
+}
+
+ci_passed() {
+  curl -fsS -m 15 -H 'Accept: application/vnd.github+json' "$GH_API/commits/$1/check-runs?per_page=100" | python3 -c '
+import json, sys
+runs = json.load(sys.stdin).get("check_runs", [])
+ok = runs and all(r["status"] == "completed" and r["conclusion"] in ("success", "skipped", "neutral") for r in runs)
+print("yes" if ok else "no")'
+}
+
+deploy() {
+  local ref=${1:-}
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ ]] || { echo "bad ref"; exit 2; }
+  fetch
+  local sha
+  sha=$(git -C "$SRC" rev-parse -q --verify "origin/$ref^{commit}" 2>/dev/null || git -C "$SRC" rev-parse -q --verify "$ref^{commit}" 2>/dev/null) \
+    || { echo "unknown branch/tag/commit: $ref"; exit 2; }
+  if [ "$env" = prod ]; then
+    git -C "$SRC" merge-base --is-ancestor "$sha" origin/main || { log "REFUSED prod $sha: not on main (merge your PR first)"; exit 4; }
+    [ "$(ci_passed "$sha")" = yes ] || { log "REFUSED prod $sha: GitHub CI not green (yet)"; exit 4; }
+  fi
+  local rel="$ROOT/releases/$(date -u +%Y%m%d-%H%M%S)-${sha:0:7}"
+  mkdir -p "$rel"
+  git -C "$SRC" archive "$sha" cloud app deploy | tar -x -C "$rel"
+  printf 'commit=%s\nref=%s\ndeployed_utc=%s\n' "$sha" "$ref" "$(date -u +%FT%TZ)" > "$rel/RELEASE"
+  local h; h=$(sha256sum "$rel/cloud/requirements.txt" | cut -c1-12)
+  if [ ! -f "$VENVS/$h/.complete" ]; then
+    # built in its final folder (a venv can't be moved: its scripts hard-code their path)
+    log "installing Python packages for requirements $h (takes a few minutes)"
+    rm -rf "${VENVS:?}/$h"; python3 -m venv "$VENVS/$h"
+    "$VENVS/$h/bin/pip" install -q -r "$rel/cloud/requirements.txt" || { rm -rf "${VENVS:?}/$h"; log "pip install FAILED"; exit 6; }
+    touch "$VENVS/$h/.complete"
+  fi
+  ln -sfn "$VENVS/$h" "$rel/cloud/.venv"
+  chown -R root:root "$rel"; chmod -R a+rX "$rel"
+  wait_idle
+  local prev; prev=$(release_of current || true)
+  ln -sfn "$rel" "$ROOT/current"
+  [ -n "$prev" ] && [ "$prev" != "$rel" ] && ln -sfn "$prev" "$ROOT/previous"
+  systemctl restart "$SERVICE"
+  if healthy; then
+    log "DEPLOYED $env $sha ($ref)"
+  else
+    log "health check FAILED for $sha"
+    if [ -n "$prev" ]; then ln -sfn "$prev" "$ROOT/current"; systemctl restart "$SERVICE"; log "auto-rolled back to $(describe "$prev")"; fi
+    exit 5
+  fi
+  ls -1dt "$ROOT"/releases/*/ | tail -n +$((KEEP + 1)) | while read -r old; do
+    [ "$(readlink -f "$old")" = "$(release_of current)" ] || [ "$(readlink -f "$old")" = "$(release_of previous || true)" ] || rm -rf "$old"
+  done
+}
+
+rollback() {
+  local cur prev
+  cur=$(release_of current || true); prev=$(release_of previous || true)
+  [ -n "$prev" ] || { echo "no previous release to roll back to"; exit 5; }
+  wait_idle
+  ln -sfn "$prev" "$ROOT/current"; ln -sfn "$cur" "$ROOT/previous"
+  systemctl restart "$SERVICE"
+  healthy && log "ROLLED BACK $env to $(describe "$prev")" || { log "rolled back but health check failed"; exit 5; }
+}
+
+case "$cmd" in
+  status)   status ;;
+  logs)     setenv "$env"; logs "${3:-}" ;;
+  jobs)     setenv "$env"; jobs "${3:-}" ;;
+  deploy)   setenv "$env"; deploy "${3:-}" ;;
+  rollback) setenv "$env"; rollback ;;
+  *) sed -n '2,12p' "$0"; exit 2 ;;
+esac

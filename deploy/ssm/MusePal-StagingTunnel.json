@@ -1,0 +1,17 @@
+{
+ "schemaVersion": "1.0",
+ "description": "MusePal: forward a local port to the staging API (server 127.0.0.1:8080). Fixed target port.",
+ "sessionType": "Port",
+ "parameters": {
+  "localPortNumber": {
+   "type": "String",
+   "default": "8080",
+   "allowedPattern": "^[0-9]{2,5}$"
+  }
+ },
+ "properties": {
+  "portNumber": "8080",
+  "type": "LocalPortForwarding",
+  "localPortNumber": "{{ localPortNumber }}"
+ }
+}
