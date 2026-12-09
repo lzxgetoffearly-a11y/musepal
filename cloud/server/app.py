@@ -68,6 +68,8 @@ from musepal.suno import DOWNLOAD_RECOVERY_ERRORS  # noqa: E402
 
 log = logging.getLogger("musepal")
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+# HTTPX request logs include full signed audio URLs returned by the provider.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 DATA = Path(os.environ.get("DATA_DIR", CLOUD / "data"))
 DATA.mkdir(parents=True, exist_ok=True)
