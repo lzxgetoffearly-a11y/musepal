@@ -54,12 +54,18 @@ def _load_rules():
 
 
 _RULES = _load_rules()
+# Distinguish the slur from the verb in phrases such as "retard growth".
+_RULES.append(("hate", re.compile(
+    r"^\W*retards?\W*$|(?<![a-z])(?:a|you|these|those|that|the)\s+retards?(?![a-z])"
+    r"|(?:个|個|是|像)\s*retards?(?![a-z])", re.I)))
 _SOFTEN = []
 for line in (_WORDS / "soften.txt").read_text(encoding="utf-8").splitlines():
     if line.strip() and not line.startswith("#"):
         replacement, phrases = line.split(maxsplit=1)
         _SOFTEN.append((replacement, _pattern(phrases)))
 _FULLWIDTH = str.maketrans({c: c - 0xFEE0 for c in range(0xFF01, 0xFF5F)})
+# Standalone Chinese exclamations; leave 体操, 操场 and 我操控 intact.
+_SOFTEN.append(("哎呀", re.compile(r"(?<!\w)(?:我操|操)(?!\w)")))
 
 
 def check_text(text: str) -> SafetyResult:
