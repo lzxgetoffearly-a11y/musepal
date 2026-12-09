@@ -24,7 +24,7 @@
 ```
 板子按住旋钮录音 ──POST /v1/hums──▶ 服务器返回 job_id (202)
                                    │
-                    转写音符 → 写歌词 → fal ACE-Step 生成整首歌 → 存 S3
+                    转写音符 → 审核歌词和重建旋律 → 生成歌曲 → 成品审核 → 发布
                                    │
 板子 ◀── MQTT musepal/<设备>/song_ready ──┘   （秒到；同时保留 HTTP 轮询 GET /v1/jobs/{id} 兜底）
 板子 ──GET /v1/songs/{id}/audio──▶ 下载 WAV 播放
@@ -46,7 +46,7 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 | GET | `/v1/songs/{song_id}` | 设备 / App | 单首歌信息 |
 | GET | `/v1/songs/{song_id}/audio?format=wav\|mp3` | 设备 / App | 音频：`wav`（16 kHz 单声道，板子用）或 `mp3`（原音质，App 用） |
 | GET | `/v1/devices/{device_id}` | 设备 / App | 设备设置和状态 |
-| PATCH | `/v1/devices/{device_id}` | 设备 / App | 改音量 / 模式（会立刻通过 MQTT 推给板子） |
+| PATCH | `/v1/devices/{device_id}` | 设备 / App | 改音量、模式或人声偏好（通过 MQTT 推送设置） |
 | PUT | `/v1/devices/{device_id}/reported` | 设备 | 板子心跳：固件版本、电量、信号（约每分钟一次） |
 
 ### POST /v1/hums
@@ -57,6 +57,8 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 |---|---|---|
 | device_id | 文本 | 例如 `musepal-001` |
 | audio | 文件 | WAV，16 kHz，单声道，16-bit，≤ 2 MB（约 60 秒；板子最多录 12 秒） |
+
+可选请求头 `Idempotency-Key`（1–128 字符）。同一设备重试一次录音时复用原键，服务端返回同一个任务 ID。新的录音使用新键。原固件可照常省略该头。
 
 返回 `202`：`{"job_id": "j_c2935e64bc", "status": "queued"}`
 
@@ -73,9 +75,9 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 - `status`：`queued` → `processing` → `done` / `failed`。
 - `progress` 是 0~1，可以直接画进度条。
 - `done` 时 `song_id` 有值；`failed` 时 `error` 有值，例如 `hum_not_heard`（哼得太小声或太短）。
-- `stage`：当前步骤。`fal_queue` = 在 AI 服务商那边排队（还没轮到），`generating` = AI 在算。
-- **快速版（默认关闭，只用 AI 出歌）**：服务器设了 `QUICK_AFTER_S` 大于 0 时才启用：开始后这么多秒 AI 还没出歌，服务器先用旋律做一个不用 AI 的钢琴版（几秒做好）。`preview_song_id` 就是它的歌曲 id，同时推 `song_ready`（`kind: "quick"`）。AI 完整版好了以后，`song_id` 才有值，再推一次 `song_ready`（`kind: "full"`）。如果 AI 最后失败了，任务仍算 `done`，`song_id` 等于快速版。
-- 服务器重启时，没做完的任务会自动接着做，不会丢。
+- `stage`：当前步骤。保留 `fal_queue` 和 `generating` 给现有板子。HTTP 轮询还可能出现 `suno_download` 和 `safety_review`。
+- `QUICK_AFTER_S` 的快速版只在离线 `fake` 模式启用，`preview_song_id` 和 MQTT 字段保留。真实生成只有审核通过的一首最终歌曲。
+- 重启时，只有确认可安全恢复的任务继续。Suno 已知的片段可以继续轮询或下载。提交状态不明时任务失败，避免重复生成。详见 [Suno 集成与部署](suno-integration.md)。
 
 ### GET /v1/songs?device_id=musepal-001
 
@@ -93,11 +95,11 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 
 ```json
 {"device_id": "musepal-001",
- "desired":  {"volume": 60, "mode": "play"},
+ "desired":  {"volume": 60, "mode": "play", "vocals": true},
  "reported": {"fw": "0.2.0", "battery": 100, "rssi": -69, "online": true}}
 ```
 
-- `desired` 由 App 修改：`volume` 0–100；`mode` 为 `play` / `hum` / `sleep`。
+- `desired` 由 App 修改：`volume` 0–100；`mode` 为 `play` / `hum` / `sleep`。`vocals` 默认 `true`，设为 `false` 后对之后创建的任务请求纯伴奏。
 - `reported` 由板子上报，App 只读。
 - PATCH 只传要改的字段，例如 `{"volume": 30}`。改完会立刻通过 MQTT 推给板子。
 
@@ -110,7 +112,7 @@ App  ──GET /v1/songs?device_id=──▶ 歌单；?format=mp3 听高音质�
 | `musepal/<设备>/song_ready` | `{"job_id","song_id","title","duration_s","kind"}` | 歌生成好；`kind` 是 `quick`（快速版）或 `full`（AI 完整版） |
 | `musepal/<设备>/job_status` | `{"job_id","stage"}` | `stage` 变成 `fal_queue` / `generating` 时（板子据此换紫灯/黄灯） |
 | `musepal/<设备>/job_failed` | `{"job_id","error"}` | 生成失败 |
-| `musepal/<设备>/settings` | `{"volume","mode"}` | PATCH 改了设置 |
+| `musepal/<设备>/settings` | `{"volume","mode","vocals"}` | PATCH 改了设置 |
 
 App 不用接 MQTT，轮询 `GET /v1/jobs/{id}` 或歌单即可。
 
@@ -126,3 +128,11 @@ App 不用接 MQTT，轮询 `GET /v1/jobs/{id}` 或歌单即可。
 | 429 | 超过每日上限 |
 
 错误响应格式：`{"detail": "..."}`。
+
+## 家长端网页
+
+打开同源的 `/app/`，选择设备（默认 `musepal-001`）。网页按设备刷新歌单和任务，每五秒查询一次。连接受保护的服务器时，每个 API 请求都带 `X-App-Token`。
+
+- `GET /v1/devices/{device_id}/jobs?limit=10` 返回 `{"items":[...]}`，按创建时间从新到旧排序。limit 范围为 1–100。每项与单个 Job 接口一致，包括 status、progress 和可选的 stage。
+- 歌单和歌曲详情可返回可空的 `lyrics`、`key`、`bpm`、`safety`。历史歌曲没有这些记录时显示为空。
+- 网页优先请求 MP3，当文件不存在时回退到 WAV。设备设置只 PATCH 本次修改的字段；后端提供 `desired.vocals` 时才显示人声开关。

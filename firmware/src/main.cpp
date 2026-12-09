@@ -26,10 +26,12 @@
 #define HAVE_IOT 1
 #endif
 
-#define FW_VERSION "0.3.0"
+#define FW_VERSION "0.3.1-demo"
 
 static const i2s_port_t I2S_SPK = I2S_NUM_0;
 static const i2s_port_t I2S_MIC = I2S_NUM_1;
+static constexpr int SPK_DMA_COUNT = 8;
+static constexpr int SPK_DMA_FRAMES = 128;
 static const int MAX_REC_S = 12;
 static const int MIN_REC_MS = 1500;
 static const int SHORT_PRESS_MS = 400;  // released sooner = replay, held longer = record
@@ -37,6 +39,8 @@ static const int SHORT_PRESS_MS = 400;  // released sooner = replay, held longer
 Adafruit_NeoTrellis trellis;
 Adafruit_seesaw encoder;
 static bool g_trellisOk = false, g_encoderOk = false;
+static bool g_speakerOk = false, g_micOk = false;
+static int g_pressedKey = -1;
 static int g_volume = 60;           // 0..100
 static int32_t g_encLast = 0;
 
@@ -67,15 +71,15 @@ static const uint32_t IDLE = 0x000010, REC = 0xA00000, WAIT = 0x302000, QUEUE = 
                       QUICK = 0x002828, ERR = 0x400000, FLASH = 0x606060;
 
 // ---------------------------------------------------------------- audio
-static bool i2sInit() {
+static void i2sInit() {
   i2s_config_t spk = {};
   spk.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
   spk.sample_rate = SAMPLE_RATE;
   spk.bits_per_sample = I2S_BITS_PER_SAMPLE_16BIT;
   spk.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
   spk.communication_format = I2S_COMM_FORMAT_STAND_I2S;
-  spk.dma_buf_count = 8;
-  spk.dma_buf_len = 512;
+  spk.dma_buf_count = SPK_DMA_COUNT;
+  spk.dma_buf_len = SPK_DMA_FRAMES;
   spk.tx_desc_auto_clear = true;
   i2s_pin_config_t sp = {};
   sp.mck_io_num = I2S_PIN_NO_CHANGE;
@@ -99,62 +103,92 @@ static bool i2sInit() {
   mp.data_out_num = I2S_PIN_NO_CHANGE;
   mp.data_in_num = PIN_MIC_DATA;
 
-  if (i2s_driver_install(I2S_SPK, &spk, 0, NULL) != ESP_OK) return false;
-  if (i2s_set_pin(I2S_SPK, &sp) != ESP_OK) return false;
-  if (i2s_driver_install(I2S_MIC, &mic, 0, NULL) != ESP_OK) return false;
-  if (i2s_set_pin(I2S_MIC, &mp) != ESP_OK) return false;
-  i2s_zero_dma_buffer(I2S_SPK);
+  g_speakerOk = i2s_driver_install(I2S_SPK, &spk, 0, nullptr) == ESP_OK &&
+                i2s_set_pin(I2S_SPK, &sp) == ESP_OK;
+  g_micOk = i2s_driver_install(I2S_MIC, &mic, 0, nullptr) == ESP_OK &&
+            i2s_set_pin(I2S_MIC, &mp) == ESP_OK;
+  if (g_speakerOk) i2s_zero_dma_buffer(I2S_SPK);
+}
+
+static bool writeSpeaker(const int16_t *pcm, size_t frames) {
+  if (!g_speakerOk) return false;
+  const size_t bytes = frames * 2 * sizeof(int16_t);
+  size_t written = 0;
+  esp_err_t result = i2s_write(I2S_SPK, pcm, bytes, &written, pdMS_TO_TICKS(250));
+  if (result == ESP_OK && written == bytes) return true;
+  Serial.printf("I2S speaker write: error %d, %u/%u bytes\n", result, (unsigned)written, (unsigned)bytes);
+  return false;
+}
+
+// i2s_write queues PCM. Send one ring of silence to let the last audible frames reach the amp.
+static bool drainSpeaker() {
+  const int16_t silence[SPK_DMA_FRAMES * 2] = {};
+  for (int i = 0; i <= SPK_DMA_COUNT; i++) {
+    if (!writeSpeaker(silence, SPK_DMA_FRAMES)) return false;
+  }
   return true;
 }
 
 static void beep(float freq, int ms) {
-  const int frames = 256;
-  int16_t buf[frames * 2];
-  float ph = 0, step = 2.0f * PI * freq / SAMPLE_RATE;
-  int16_t amp = 40 * g_volume;  // gentle
-  for (int done = 0; done < SAMPLE_RATE * ms / 1000; done += frames) {
-    for (int i = 0; i < frames; i++) {
-      int16_t s = (int16_t)(amp * sinf(ph));
-      ph += step;
-      if (ph > 2 * PI) ph -= 2 * PI;
-      buf[2 * i] = buf[2 * i + 1] = s;
+  if (!g_speakerOk || g_volume == 0) { delay(ms); return; }
+  int16_t pcm[SPK_DMA_FRAMES * 2];
+  float phase = 0, step = 2.0f * PI * freq / SAMPLE_RATE;
+  const int total = SAMPLE_RATE * ms / 1000;
+  const int fade = SAMPLE_RATE / 200;
+  const int amp = 80 * g_volume;
+  for (int done = 0; done < total; done += SPK_DMA_FRAMES) {
+    int count = min(SPK_DMA_FRAMES, total - done);
+    for (int i = 0; i < count; i++) {
+      int edge = min(done + i, total - 1 - done - i);
+      float gain = min(edge, fade) / (float)fade;
+      int16_t sample = (int16_t)(amp * gain * sinf(phase));
+      phase += step;
+      if (phase > 2 * PI) phase -= 2 * PI;
+      pcm[2 * i] = pcm[2 * i + 1] = sample;
     }
-    size_t w;
-    i2s_write(I2S_SPK, buf, sizeof(buf), &w, portMAX_DELAY);
+    if (!writeSpeaker(pcm, count)) return;
   }
-  i2s_zero_dma_buffer(I2S_SPK);
+  drainSpeaker();
 }
-static void beepError() { beep(220, 250); beep(165, 400); }
 
-// "Song is here": two white flashes and a ding-dong at a fixed level (heard even if the knob is turned down).
+static void beepError() { beep(220, 150); beep(165, 220); }
+
 static void announce() {
-  const int16_t amp = 2400;
   for (int k = 0; k < 2; k++) {
     fill(FLASH);
-    float freq = k == 0 ? 1319.0f : 988.0f;
-    int ms = k == 0 ? 160 : 260;
-    const int frames = 256;
-    int16_t buf[frames * 2];
-    float ph = 0, step = 2.0f * PI * freq / SAMPLE_RATE;
-    int total = SAMPLE_RATE * ms / 1000;
-    for (int done = 0; done < total; done += frames) {
-      for (int i = 0; i < frames; i++) {
-        float env = 1.0f - (float)(done + i) / total;  // bell-like decay
-        int16_t v = (int16_t)(amp * env * sinf(ph));
-        ph += step;
-        if (ph > 2 * PI) ph -= 2 * PI;
-        buf[2 * i] = buf[2 * i + 1] = v;
-      }
-      size_t w;
-      i2s_write(I2S_SPK, buf, sizeof(buf), &w, portMAX_DELAY);
-    }
+    beep(k == 0 ? 1319.0f : 988.0f, k == 0 ? 100 : 140);
     fill(0);
-    delay(120);
+    delay(70);
   }
-  i2s_zero_dma_buffer(I2S_SPK);
 }
 
 // ---------------------------------------------------------------- input
+static void onTrellisKey(keyEvent event) {
+  if (event.bit.NUM < 16 && event.bit.EDGE == SEESAW_KEYPAD_EDGE_RISING) g_pressedKey = event.bit.NUM;
+}
+
+static void pollKeyboard() {
+  if (!g_trellisOk) return;
+  trellis.read(false);
+  if (g_pressedKey < 0) return;
+  static const uint8_t semitones[16] = {0, 2, 4, 5, 7, 9, 11, 12, 14, 16, 17, 19, 21, 23, 24, 26};
+  static const uint32_t rowColours[] = {0xC02010, 0x20A010, 0x1060C0, 0xA020C0};
+  int key = g_pressedKey;
+  g_pressedKey = -1;
+  float frequency = 261.626f * powf(2.0f, semitones[key] / 12.0f);
+  trellis.pixels.setPixelColor(key, rowColours[key / 4]);
+  trellis.pixels.show();
+  Serial.printf("key %d: %.0f Hz\n", key + 1, frequency);
+  beep(frequency, 95);
+  trellis.pixels.setPixelColor(key, IDLE);
+  trellis.pixels.show();
+}
+
+static void discardKeyboard() {
+  if (g_trellisOk) trellis.read(false);
+  g_pressedKey = -1;
+}
+
 static bool knobDown() { return g_encoderOk && !encoder.digitalRead(ENCODER_SWITCH_PIN); }
 
 static void pollVolume() {
@@ -170,6 +204,7 @@ static void pollVolume() {
 // ---------------------------------------------------------------- record
 // Returns a PSRAM buffer: 44-byte WAV header + 16-bit mono PCM. Caller frees.
 static uint8_t *recordHum(size_t *outLen) {
+  if (!g_micOk) return nullptr;
   // Each SPH0645 slot is high-passed (~80 Hz) on its own; we keep the louder
   // mic, then normalise. Averaging the two let DC drift swamp a quiet hum.
   const size_t maxSamples = (size_t)SAMPLE_RATE * MAX_REC_S;
@@ -178,17 +213,16 @@ static uint8_t *recordHum(size_t *outLen) {
   if (!wav || !alt) { free(wav); free(alt); return nullptr; }
   int16_t *pcm = (int16_t *)(wav + 44);
   int32_t raw[512];  // 256 stereo frames
-  size_t n = 0, got;
+  size_t n = 0, got = 0;
   float lp[2] = {0, 0}, prev[2] = {0, 0}, hp[2] = {0, 0}, peak = 0;
   double energy[2] = {0, 0};
   const float a = 0.97f;  // one-pole high-pass, ~80 Hz at 16 kHz
   i2s_zero_dma_buffer(I2S_MIC);
   for (int i = 0; i < 12; i++) {  // ~200 ms: let the mics settle, prime the filters
-    i2s_read(I2S_MIC, raw, sizeof(raw), &got, pdMS_TO_TICKS(100));
+    if (i2s_read(I2S_MIC, raw, sizeof(raw), &got, pdMS_TO_TICKS(100)) != ESP_OK) break;
     for (int f = 0; f < (int)(got / 8); f++)
       for (int c = 0; c < 2; c++) { float s = raw[2 * f + c] >> 14; lp[c] += 0.01f * (s - lp[c]); prev[c] = s; }
   }
-  uint32_t t0 = millis();
   while (knobDown() && n < maxSamples) {
     if (i2s_read(I2S_MIC, raw, sizeof(raw), &got, pdMS_TO_TICKS(200)) != ESP_OK || !got) break;
     int frames = got / 8;
@@ -207,6 +241,7 @@ static uint8_t *recordHum(size_t *outLen) {
     }
     peak = 0.8f * peak + 0.2f * blockPeak;
     levelBar(min(1.0f, peak / 4000.0f), REC);
+    discardKeyboard();
   }
   int use = energy[1] > energy[0] ? 1 : 0;
   if (use) memcpy(pcm, alt, n * 2);
@@ -218,9 +253,8 @@ static uint8_t *recordHum(size_t *outLen) {
   Serial.printf("mic rms L=%.0f R=%.0f -> using %s, peak %d, gain %.1f\n",
                 sqrt(energy[0] / max<size_t>(n, 1)), sqrt(energy[1] / max<size_t>(n, 1)),
                 use ? "R" : "L", pk, g);
-  uint32_t ms = millis() - t0;
   Serial.printf("recorded %u samples (%.1f s)\n", (unsigned)n, n / (float)SAMPLE_RATE);
-  if (ms < MIN_REC_MS) { free(wav); return nullptr; }
+  if (n < SAMPLE_RATE * MIN_REC_MS / 1000) { free(wav); return nullptr; }
 
   uint32_t dataLen = n * 2, rate = SAMPLE_RATE, byteRate = SAMPLE_RATE * 2;
   uint8_t *h = wav;
@@ -394,6 +428,7 @@ static Ready waitForSong(const String &jobId) {
   while (millis() - t0 < 6 * 60 * 1000UL) {
     spinner(queued ? QUEUE : WAIT, millis());
     pollVolume();
+    pollKeyboard();
     mqttLoop();
     if (g_stageJob == jobId) {
       bool q = g_stage == "fal_queue";
@@ -439,23 +474,38 @@ static bool readExact(Stream *s, uint8_t *dst, size_t n, uint32_t timeoutMs = 80
 }
 
 static bool playSong(const String &songId, uint32_t colour = PLAY) {
+  if (!g_speakerOk) return false;
   HTTPClient http; WiFiClient plain; WiFiClientSecure tls;
   if (!httpBegin(http, plain, tls, "/v1/songs/" + songId + "/audio")) return false;
   int code = http.GET();
   if (code != 200) { Serial.printf("audio GET -> %d\n", code); http.end(); return false; }
   Stream *s = http.getStreamPtr();
 
-  // walk RIFF chunks until "data"
+  // The device endpoint serves 16 kHz, signed 16-bit mono PCM. Other WAVs need resampling on the server.
   uint8_t hdr[12];
   if (!readExact(s, hdr, 12) || memcmp(hdr, "RIFF", 4) || memcmp(hdr + 8, "WAVE", 4)) { http.end(); return false; }
+  const uint8_t pcmFormat[] = {1, 0, 1, 0, SAMPLE_RATE & 255, SAMPLE_RATE >> 8, 0, 0};
+  bool validFormat = false;
   uint32_t dataLen = 0;
   while (true) {
     uint8_t ch[8];
     if (!readExact(s, ch, 8)) { http.end(); return false; }
     uint32_t len; memcpy(&len, ch + 4, 4);
     if (!memcmp(ch, "data", 4)) { dataLen = len; break; }
+    if (!memcmp(ch, "fmt ", 4)) {
+      uint8_t fmt[16];
+      if (len < sizeof(fmt) || !readExact(s, fmt, sizeof(fmt))) { http.end(); return false; }
+      validFormat = !memcmp(fmt, pcmFormat, sizeof(pcmFormat)) && fmt[12] == 2 && fmt[13] == 0 &&
+                    fmt[14] == 16 && fmt[15] == 0;
+      len -= sizeof(fmt);
+    }
     uint8_t skip[64];
     for (uint32_t left = len + (len & 1); left;) { uint32_t k = min(left, (uint32_t)sizeof(skip)); if (!readExact(s, skip, k)) { http.end(); return false; } left -= k; }
+  }
+  if (!validFormat || dataLen == 0 || dataLen % 2 != 0) {
+    Serial.println("unsupported WAV: expected 16 kHz, 16-bit, mono PCM");
+    http.end();
+    return false;
   }
   float totalS = dataLen / 2.0f / SAMPLE_RATE;
   Serial.printf("playing %s: %.1f s\n", songId.c_str(), totalS);
@@ -464,27 +514,30 @@ static bool playSong(const String &songId, uint32_t colour = PLAY) {
   int16_t in[N], out[N * 2];
   uint32_t left = dataLen;
   bool skipped = false;
+  bool audioOk = true;
   while (left >= 2) {
     size_t want = min((uint32_t)(N * 2), left & ~1u);
     if (!readExact(s, (uint8_t *)in, want)) break;
-    left -= want;
     int frames = want / 2;
     float g = (g_volume / 100.0f) * (g_volume / 100.0f);  // perceptual curve
     for (int i = 0; i < frames; i++) out[2 * i] = out[2 * i + 1] = (int16_t)(in[i] * g);
-    size_t w;
-    i2s_write(I2S_SPK, out, frames * 4, &w, portMAX_DELAY);
+    audioOk = writeSpeaker(out, frames);
+    if (!audioOk) break;
+    left -= want;
     pollVolume();
     spinner(colour, millis());
+    discardKeyboard();
     if (knobDown()) { skipped = true; break; }  // press to stop
   }
-  i2s_zero_dma_buffer(I2S_SPK);
   http.end();
+  if (skipped) i2s_zero_dma_buffer(I2S_SPK);
+  else if (audioOk) audioOk = drainSpeaker();
   float playedS = (dataLen - left) / 2.0f / SAMPLE_RATE;
   if (skipped) Serial.printf("play end: stopped by knob at %.1f of %.1f s\n", playedS, totalS);
-  else if (left >= 2) Serial.printf("play end: CUT OFF (network) at %.1f of %.1f s\n", playedS, totalS);
+  else if (!audioOk || left >= 2) Serial.printf("play end: CUT OFF (%s) at %.1f of %.1f s\n", audioOk ? "network" : "I2S", playedS, totalS);
   else Serial.printf("play end: finished (%.1f s)\n", totalS);
   if (skipped) { while (knobDown()) delay(10); }
-  return true;
+  return skipped || (audioOk && left == 0);
 }
 
 // Heartbeat: tells the server we are online (shows in GET /v1/devices/{id}).
@@ -560,7 +613,13 @@ void setup() {
   Wire.begin();
   Wire.setClock(400000);
   g_trellisOk = trellis.begin(ADDR_TRELLIS);
-  if (g_trellisOk) trellis.pixels.setBrightness(40);
+  if (g_trellisOk) {
+    trellis.pixels.setBrightness(40);
+    for (uint8_t i = 0; i < 16; i++) {
+      trellis.activateKey(i, SEESAW_KEYPAD_EDGE_RISING, true);
+      trellis.registerCallback(i, onTrellisKey);
+    }
+  }
   for (uint8_t addr : {ADDR_ENCODER, ADDR_ENCODER_ALT}) {
     if (encoder.begin(addr)) {
       g_encoderOk = true;
@@ -569,11 +628,14 @@ void setup() {
       break;
     }
   }
-  Serial.printf("trellis %s, encoder %s, i2s %s\n", g_trellisOk ? "ok" : "MISSING",
-                g_encoderOk ? "ok" : "MISSING", i2sInit() ? "ok" : "FAILED");
+  i2sInit();
+  Serial.printf("trellis %s, encoder %s, speaker I2S %s, mic I2S %s\n", g_trellisOk ? "ok" : "MISSING",
+                g_encoderOk ? "ok" : "MISSING", g_speakerOk ? "ok" : "FAILED", g_micOk ? "ok" : "FAILED");
+  WiFi.setAutoReconnect(true);
   connectWifi();
   if (WiFi.status() == WL_CONNECTED) reportStatus();
   fill(IDLE);
+  discardKeyboard();
   beep(880, 80); beep(1320, 120);
   Serial.println("Ready: hold the knob and hum, let go to make a song.");
 }
@@ -584,8 +646,8 @@ static uint32_t g_pendingSince = 0, g_pendingPoll = 0;
 
 static void playAnnounced(const String &song, bool quick) {
   announce();
-  g_lastSong = song;
-  if (!playSong(song, quick ? QUICK : PLAY)) { fill(ERR); beepError(); delay(800); }
+  if (playSong(song, quick ? QUICK : PLAY)) g_lastSong = song;
+  else { fill(ERR); beepError(); delay(800); }
   fill(IDLE);
 }
 
@@ -620,19 +682,22 @@ static void checkPending() {
 
 void loop() {
   static uint32_t lastBeat = 0;
-  if (Serial.available()) { Serial.read(); printStatus(); }  // type any key in the monitor for status
+  if (Serial.available()) {
+    if (Serial.read() == 'T') beep(1000, 500);  // check the amp and speaker without using a song
+    else printStatus();
+  }
   if (WiFi.status() == WL_CONNECTED && millis() - lastBeat > 60000) { lastBeat = millis(); reportStatus(); }
   pollVolume();
   mqttLoop();
-  if (WiFi.status() != WL_CONNECTED) { connectWifi(); fill(IDLE); }
   checkPending();
-  if (!knobDown()) { delay(20); return; }
+  if (!knobDown()) { pollKeyboard(); delay(10); return; }
 
   // short press = replay the last song; hold = record
   uint32_t p0 = millis();
   while (knobDown() && millis() - p0 < SHORT_PRESS_MS) delay(10);
   if (!knobDown()) {
     if (g_lastSong.isEmpty()) { Serial.println("short press: no song to replay yet (hold to hum)"); beep(330, 120); return; }
+    if (WiFi.status() != WL_CONNECTED) connectWifi();
     Serial.printf("short press: replay %s\n", g_lastSong.c_str());
     playAnnounced(g_lastSong, false);
     return;
@@ -642,11 +707,14 @@ void loop() {
   beep(660, 60);
   size_t len = 0;
   uint8_t *wav = recordHum(&len);
-  if (!wav) { Serial.println("too short: hold the knob at least 1.5 s"); fill(IDLE); beep(330, 120); return; }
+  while (knobDown()) { discardKeyboard(); delay(10); }
+  if (!wav) { Serial.println("no recording: hold the knob about 3 s; check microphone I2S if it persists"); fill(IDLE); beep(330, 120); return; }
+  spinner(WAIT, millis());
   beep(990, 60);
 
   uint32_t t0 = millis();
   g_pendingJob = "";
+  if (WiFi.status() != WL_CONNECTED) connectWifi();
   String job = uploadHum(wav, len);
   free(wav);
   if (job.isEmpty()) { fill(ERR); beepError(); delay(800); fill(IDLE); return; }

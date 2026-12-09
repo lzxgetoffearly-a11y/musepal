@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from enum import Enum
 from typing import Optional
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, Header, HTTPException, Query, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 
@@ -74,6 +74,15 @@ class Job(BaseModel):
     preview_song_id: Optional[str] = Field(None, description="Quick no-AI version, sent when the AI takes > ~30 s")
 
 
+class JobList(BaseModel):
+    items: list[Job]
+
+
+def recent_jobs(records, device_id: str, limit: int):
+    matches = (j for j in records if j["device_id"] == device_id)
+    return sorted(matches, key=lambda j: j["created_at"], reverse=True)[:limit]
+
+
 class Song(BaseModel):
     song_id: str
     device_id: str
@@ -83,6 +92,10 @@ class Song(BaseModel):
     created_at: datetime
     kind: str = Field("full", description="full = AI song; quick = instant piano version sent while the AI is slow")
     job_id: Optional[str] = None
+    lyrics: Optional[str] = None
+    key: Optional[str] = None
+    bpm: Optional[float] = None
+    safety: Optional[dict] = None
 
 
 class SongList(BaseModel):
@@ -92,6 +105,7 @@ class SongList(BaseModel):
 class DeviceDesired(BaseModel):
     volume: int = Field(60, ge=0, le=100)
     mode: Mode = Mode.play
+    vocals: bool = True
 
 
 class DeviceReported(BaseModel):
@@ -110,11 +124,13 @@ class Device(BaseModel):
 class DevicePatch(BaseModel):
     volume: Optional[int] = Field(None, ge=0, le=100)
     mode: Optional[Mode] = None
+    vocals: Optional[bool] = None
 
 
 # ---------- in-memory store ----------
 
 _jobs: dict[str, dict] = {}
+_request_keys: dict[tuple[str, str], str] = {}
 _songs: dict[str, Song] = {}
 _devices: dict[str, Device] = {}
 
@@ -176,7 +192,8 @@ def _advance(job: dict) -> None:
             song_id=song_id,
             device_id=job["device_id"],
             title=_TITLES[seed % len(_TITLES)],
-            duration_s=8.0,
+            duration_s=8.0, job_id=job["job_id"], key="C major", bpm=150,
+            lyrics="Twinkle softly, little star",
             url=f"/v1/songs/{song_id}/audio",
             created_at=_now(),
         )
@@ -186,7 +203,8 @@ def _advance(job: dict) -> None:
 def _job_out(job: dict) -> Job:
     return Job(job_id=job["job_id"], device_id=job["device_id"], status=job["status"],
                progress=job["progress"], song_id=job.get("song_id"),
-               error=job.get("error"), created_at=job["created_at"])
+               error=job.get("error"), created_at=job["created_at"],
+               stage="generating" if job["status"] == JobStatus.processing else job["status"].value)
 
 
 # ---------- routes ----------
@@ -202,11 +220,17 @@ async def create_hum(
     device_id: str = Form(..., examples=["musepal-001"]),
     audio: UploadFile = File(..., description="WAV, 16 kHz, mono, 16-bit, up to 15 s"),
     simulate_failure: bool = Form(False, description="Mock only: make this job fail"),
+    idempotency_key: str | None = Header(None, min_length=1, max_length=128),
 ):
     data = await audio.read()
     if len(data) == 0:
         raise HTTPException(400, "empty audio")
+    key = (device_id, idempotency_key) if idempotency_key is not None else None
+    if key is not None and key in _request_keys:
+        return HumCreated(job_id=_request_keys[key])
     job_id = "j_" + uuid.uuid4().hex[:10]
+    if key is not None:
+        _request_keys[key] = job_id
     _jobs[job_id] = {"job_id": job_id, "device_id": device_id, "t0": time.time(),
                      "created_at": _now(), "status": JobStatus.queued,
                      "progress": 0.0, "fail": simulate_failure}
@@ -222,6 +246,14 @@ def get_job(job_id: str):
         raise HTTPException(404, "job not found")
     _advance(job)
     return _job_out(job)
+
+
+@app.get("/v1/devices/{device_id}/jobs", response_model=JobList, tags=["devices"])
+def list_device_jobs(device_id: str, limit: int = Query(10, ge=1, le=100)):
+    jobs = recent_jobs(list(_jobs.values()), device_id, limit)
+    for job in jobs:
+        _advance(job)
+    return JobList(items=[_job_out(job) for job in jobs])
 
 
 @app.get("/v1/songs", response_model=SongList, tags=["songs"],
@@ -266,6 +298,8 @@ def patch_device(device_id: str, body: DevicePatch):
         d.desired.volume = body.volume
     if body.mode is not None:
         d.desired.mode = body.mode
+    if body.vocals is not None:
+        d.desired.vocals = body.vocals
     return d
 
 
